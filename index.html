@@ -532,7 +532,7 @@ function splitClip(t, c, pos){
 
 function cut(){
   if(S.recording) return;
-  const pos = S.playing ? curPos() : S.pos;
+  const pos = shownPos();
   const wasSel = S.sel.length > 0;
   let targets;
   if(wasSel) targets = S.sel.map(s => [s.t, s.c]);
@@ -652,7 +652,19 @@ function drawRuler(){
 }
 
 // posição mostrada: enquanto espera a contagem, a linha fica parada no ponto de início
-function shownPos(){ return S.playing ? Math.max(curPos(), startPos) : S.pos; }
+// tempo (no relógio do áudio) do som que está saindo AGORA no fone/caixa — no Bluetooth chega bem depois do que foi mandado
+function heardTime(){
+  if(ctx.getOutputTimestamp){
+    const ts = ctx.getOutputTimestamp();
+    if(ts && ts.contextTime > 0 && ts.performanceTime > 0){
+      const t = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+      if(t <= ctx.currentTime + 0.05) return t;
+    }
+  }
+  return ctx.currentTime - (ctx.outputLatency || 0);
+}
+// a linha azul acompanha o que você está OUVINDO (e fica parada no início enquanto o som não chega)
+function shownPos(){ return S.playing ? Math.max(startPos, startPos + (heardTime() - startCtx)) : S.pos; }
 
 function movePlayhead(){
   const p = shownPos(), x = p * S.pps;
@@ -750,7 +762,7 @@ function loop(){
   if(!S.playing) return;
   const p = shownPos();
   if(S.recording){
-    const R = S.recording, rem = R.at - ctx.currentTime, cd = $('countdown');
+    const R = S.recording, rem = R.at - heardTime(), cd = $('countdown');
     if(rem > 0){
       const n = Math.min(R.max, Math.max(1, R.beat ? Math.ceil(rem / R.beat - 1e-3) : Math.ceil(rem - 1e-3)));
       cd.textContent = '● ' + n; cd.style.display = 'block';
