@@ -82,6 +82,7 @@ input[type=range]{accent-color:var(--accent)}
 #drop{position:fixed;inset:0;background:rgba(32,213,196,.12);border:3px dashed var(--accent);display:none;align-items:center;justify-content:center;font-size:20px;z-index:50;pointer-events:none}
 #drop.show{display:flex}
 #hmain,#htools{display:contents}
+#mbar{display:none}
 #rband{position:fixed;display:none;z-index:50;pointer-events:none;border:1px dashed #4aa3ff;background:rgba(74,163,255,.15)}
 .ctl .grip{cursor:grab;color:var(--muted);font-size:15px;line-height:1;padding:2px 1px;touch-action:none;user-select:none}
 .ctl .grip:hover{color:var(--text)}
@@ -104,7 +105,21 @@ input[type=range]{accent-color:var(--accent)}
   header{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:6px;padding:6px 8px;min-width:0}
   #hmain,#htools{min-width:0}
   #hmain{display:flex;align-items:center;gap:6px}
-  #htools{display:flex;gap:12px;overflow-x:auto;white-space:nowrap;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+  /* ferramentas viram um painel que abre pelo botão "☰ Mais" da barra de baixo */
+  #htools{display:none;position:fixed;left:0;right:0;bottom:64px;z-index:45;background:var(--panel);border-top:1px solid var(--line);
+    box-shadow:0 -8px 24px rgba(0,0,0,.5);padding:12px 12px 14px;max-height:70vh;overflow-y:auto;flex-direction:column;gap:12px}
+  #htools.open{display:flex}
+  #htools .grp{flex-wrap:wrap;gap:10px}
+  #htools label{font-size:14px}
+  #htools button{padding:10px 12px;font-size:14px}
+  #gEdit,#lZoom{display:none!important}
+  #mbar{display:flex;flex:0 0 64px;background:var(--panel);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  #mbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:transparent;border:0;
+    font-size:11px;color:var(--muted);padding:4px 2px;border-radius:8px}
+  #mbar button .ic{font-size:20px;line-height:1;color:var(--text)}
+  #mbar button:active{background:var(--panel2)}
+  #mbar button.on{color:var(--accent)}
+  #mbar button.on .ic{color:var(--accent)}
   .grp{flex-wrap:nowrap}
   h1{font-size:14px;margin:0}
   h1 .tx{display:none}
@@ -143,7 +158,7 @@ input[type=range]{accent-color:var(--accent)}
   <span id="time">00:00.000</span>
  </div>
  <div id="htools">
-  <div class="grp">
+  <div class="grp" id="gEdit">
     <button id="bCut" title="Cortar na linha azul (C ou Ctrl+B). Com um trecho selecionado, corta só ele; sem seleção, corta todas as vozes.">✂ Cortar</button>
     <button id="bDel" title="Excluir o trecho selecionado (Delete)">✕ Excluir trecho</button>
     <button id="bUndo" title="Desfazer (Ctrl+Z)">↶ Desfazer</button>
@@ -154,10 +169,9 @@ input[type=range]{accent-color:var(--accent)}
     <label title="Ligado: 4 cliques no tempo do BPM antes de gravar. Desligado: contagem silenciosa de 3 segundos."><input type="checkbox" id="cCount" checked> Contagem com cliques</label>
     <label title="Compensação automática de atraso aplicada em cada gravação nova. Se suas gravações sempre ficam atrasadas, coloque aqui quantos ms você costuma puxar para a esquerda.">Latência <input type="number" id="nLat" min="0" max="1000" value="0"> ms</label>
     <button id="bLat" title="Mede sozinho o atraso entre o som que sai e o que o microfone grava">🎯 Medir latência</button>
-    <button id="bCal" title="Depois de arrastar a última voz gravada até ela encaixar, clique aqui: o programa soma esse ajuste à latência">📏 Corrigir pela última voz</button>
   </div>
   <div class="grp">
-    <label>Zoom <input type="range" id="rZoom" min="10" max="600" value="60"></label>
+    <label id="lZoom" title="Zoom (também: Ctrl + rodinha do mouse)">Zoom <input type="range" id="rZoom" min="10" max="600" value="60"></label>
     <button id="bImport" title="Importar arquivos de áudio (mp3, wav, aac, m4a…)">＋ Importar áudio</button>
     <button id="bExport" title="Junta todas as vozes audíveis num único arquivo WAV">⤓ Exportar tudo (1 áudio)</button>
     <button id="bMixer" class="on" title="Mostrar/esconder o volume geral">🎚 Volume geral</button>
@@ -200,6 +214,13 @@ input[type=range]{accent-color:var(--accent)}
   </div>
 </div>
 </div>
+<nav id="mbar">
+  <button id="mCut"><span class="ic">✂</span>Cortar</button>
+  <button id="mDel"><span class="ic">✕</span>Excluir</button>
+  <button id="mUndo"><span class="ic">↶</span>Desfazer</button>
+  <button id="mMetro"><span class="ic">🎵</span>Metrônomo</button>
+  <button id="mMore"><span class="ic">☰</span>Mais</button>
+</nav>
 <div id="hint"></div>
 <div id="rband"></div>
 <div id="modal"><div class="box"><h2 id="mTitle"></h2><div class="msg" id="mMsg"></div><div class="btns" id="mBtns"></div></div></div>
@@ -457,6 +478,7 @@ function makeClipEl(t, c){
   ce.addEventListener('pointerdown', e => {
     if(e.button !== 0 || S.recording) return;
     const touch = e.pointerType === 'touch';
+    if(!e.isPrimary || pinch) return;
     if(touch && !isSel(c)) return;
     e.stopPropagation(); e.preventDefault();
     const additive = true;   // cada clique/toque soma à seleção; clicar de novo tira (Ctrl continua funcionando igual)
@@ -468,6 +490,7 @@ function makeClipEl(t, c){
     const group = S.sel.slice(), orig = group.map(g => g.c.offset);
     const x0 = e.clientX; let last = x0, d = 0, moving = false;
     const mv = ev => {
+      if(pinch) return;
       if(!moving){ if(Math.abs(ev.clientX - x0) < 4) return; moving = true; pushUndo(); group.forEach(g => g.c.el && g.c.el.classList.add('drag')); }
       const dx = ev.clientX - last; last = ev.clientX;
       d += (dx / S.pps) * (ev.shiftKey ? 0.1 : 1);
@@ -1210,38 +1233,6 @@ async function runClapTest(){
   showLatencyResult(ms, '<p><small>Palmas aproveitadas: ' + good.length + ' de 8 (variação de ' + spread + ' ms). Como depende do seu tempo, se ainda sobrar um pequeno desalinhamento, ajuste o campo <b>Latência</b> uns 10–30 ms para mais.</small></p>');
 }
 
-/* ---------- calibração pela última voz gravada ----------
-   Se a voz nova ficou atrasada, a pessoa arrasta até encaixar; a diferença é o que faltou na latência. */
-function calibrateFromLast(){
-  if(S.recording) return;
-  const L = S.lastRec, t = L && S.tracks.find(x => x.id === L.id);
-  if(!t || !t.clips.length){
-    modal('📏 Corrigir pela última voz', `
-      <p>Funciona assim:</p>
-      <p>1. Grave uma voz por cima de outra (com a contagem e o metrônomo ajudam).<br>
-      2. Se ela ficou atrasada ou adiantada, <b>arraste a voz nova</b> (ou use as setas ◀ ▶) até ela encaixar com a anterior.<br>
-      3. Clique em <b>📏 Corrigir pela última voz</b>: o programa soma esse ajuste à latência, e as próximas gravações já entram no lugar.</p>`,
-      [['OK', null, true]]);
-    return;
-  }
-  const delta = Math.round((L.start - origStart(t)) * 1000);    // ms movidos para a esquerda
-  if(Math.abs(delta) < 3){
-    modal('📏 Corrigir pela última voz', `<p>A última voz gravada foi <b>${t.name.replace(/</g,'&lt;')}</b>, e ela ainda está onde foi gravada.</p>
-      <p>Primeiro <b>arraste</b> essa voz (ou use as setas ◀ ▶) até ela encaixar com as outras, e depois clique aqui de novo.</p>`, [['OK', null, true]]);
-    return;
-  }
-  const newLat = Math.max(0, L.lat + delta);
-  modal('📏 Corrigir pela última voz', `
-    <p>Você moveu <b>${t.name.replace(/</g,'&lt;')}</b> ${Math.abs(delta)} ms para a ${delta > 0 ? 'esquerda' : 'direita'}.</p>
-    <p>A latência vai de <b>${L.lat} ms</b> para:</p><div class="big">${newLat} ms</div>
-    <small>As próximas gravações já vão entrar no lugar. Se a primeira voz também ficou fora do metrônomo, mova ela ${Math.abs(delta)} ms para a ${delta > 0 ? 'esquerda' : 'direita'} também (ou regrave).</small>`,
-    [['Cancelar', null], ['Usar ' + newLat + ' ms', () => {
-      S.latency = newLat; $('nLat').value = newLat;
-      S.lastRec = {id: t.id, lat: newLat, start: origStart(t)};
-      saveMeta(); closeModal(); hint('Latência ajustada para ' + newLat + ' ms');
-    }, true]]);
-}
-
 /* ---------- importar / exportar ---------- */
 async function importFiles(files){
   await resume();
@@ -1333,7 +1324,7 @@ async function load(){
   const meta = await dbGet('meta'); if(!meta) return;
   const st = meta.settings || {};
   S.bpm = st.bpm || 90; S.metro = !!st.metro; S.countIn = st.countIn !== false; S.latency = st.latency || 0; S.pps = st.pps || 60; S.micId = st.micId || ''; S.lastRec = st.lastRec || null;
-  $('nBpm').value = S.bpm; $('cMetro').checked = S.metro; $('cCount').checked = S.countIn; $('nLat').value = S.latency; $('rZoom').value = S.pps;
+  $('nBpm').value = S.bpm; $('cMetro').checked = S.metro; $('mMetro').classList.toggle('on', S.metro); $('cCount').checked = S.countIn; $('nLat').value = S.latency; $('rZoom').value = S.pps;
   setMasterDb(st.masterDb || 0, true);
   if(st.mixer === false) toggleMixer(false);
   const tracks = meta.tracks || [];
@@ -1363,19 +1354,59 @@ $('bCut').onclick = cut;
 $('bDel').onclick = deleteSel;
 $('bUndo').onclick = undo;
 $('bLat').onclick = latencyIntro;
-$('bCal').onclick = calibrateFromLast;
 $('cMetro').onchange = e => { S.metro = e.target.checked; if(S.playing){ if(S.metro) startMetro(ctx.currentTime + 0.05, curPos() + 0.05); else clearInterval(metroTimer); } saveMeta(); };
 $('cCount').onchange = e => { S.countIn = e.target.checked; saveMeta(); };
 $('nBpm').onchange = e => { S.bpm = Math.min(300, Math.max(30, +e.target.value || 90)); e.target.value = S.bpm; if(S.playing && S.metro) startMetro(ctx.currentTime + 0.05, curPos() + 0.05); saveMeta(); };
 $('nLat').onchange = e => { S.latency = Math.min(1000, Math.max(0, +e.target.value || 0)); e.target.value = S.latency; saveMeta(); };
 let zoomT;
-$('rZoom').oninput = e => {
-  const sc = $('scroller'), p = shownPos(), screenX = CTL + p*S.pps - sc.scrollLeft;
-  S.pps = +e.target.value; layout();
-  sc.scrollLeft = Math.max(0, CTL + p*S.pps - screenX);
-  for(const t of S.tracks) t.clips.forEach(placeClip);
-  clearTimeout(zoomT); zoomT = setTimeout(() => { S.tracks.forEach(t => t.clips.forEach(c => drawClip(t, c))); saveMeta(); }, 120);
-};
+// zoom mantendo parado o ponto que está embaixo do mouse / dos dedos (ou a linha azul, na barra)
+function setZoom(pps, anchorX){
+  pps = Math.max(10, Math.min(600, Math.round(pps)));
+  if(pps === S.pps) return;
+  const sc = $('scroller'), r = sc.getBoundingClientRect();
+  if(anchorX == null) anchorX = r.left + CTL + shownPos()*S.pps - sc.scrollLeft;
+  const sx = anchorX - r.left, tAt = (sx + sc.scrollLeft - CTL) / S.pps;
+  S.pps = pps; $('rZoom').value = pps; layout();
+  sc.scrollLeft = Math.max(0, CTL + tAt*S.pps - sx);
+  for(const t of S.tracks) t.clips.forEach(c => { placeClip(c); if(c.cv) c.cv.style.width = Math.max(1, c.buffer.duration*S.pps) + 'px'; });
+  clearTimeout(zoomT); zoomT = setTimeout(() => { S.tracks.forEach(t => t.clips.forEach(c => drawClip(t, c))); saveMeta(); }, 150);
+}
+$('rZoom').oninput = e => setZoom(+e.target.value);
+// computador: Ctrl + rodinha do mouse (e a pinça do touchpad)
+$('scroller').addEventListener('wheel', e => {
+  if(!(e.ctrlKey || e.metaKey)) return;
+  e.preventDefault();
+  setZoom(S.pps * Math.exp(-e.deltaY * 0.0025), e.clientX);
+}, {passive:false});
+// celular: pinça com dois dedos
+let pinch = null;
+const tdist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+$('scroller').addEventListener('touchstart', e => {
+  if(e.touches.length === 2){ pinch = {d: tdist(e.touches[0], e.touches[1]), pps: S.pps}; e.preventDefault(); }
+}, {passive:false});
+$('scroller').addEventListener('touchmove', e => {
+  if(!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const [a, b] = e.touches;
+  setZoom(pinch.pps * tdist(a, b) / pinch.d, (a.clientX + b.clientX) / 2);
+}, {passive:false});
+$('scroller').addEventListener('touchend', e => { if(e.touches.length < 2) pinch = null; });
+$('scroller').addEventListener('touchcancel', () => { pinch = null; });
+
+// ---- barra de baixo do celular
+$('mCut').onclick = cut;
+$('mDel').onclick = deleteSel;
+$('mUndo').onclick = undo;
+$('mMetro').onclick = () => { $('cMetro').click(); };
+$('cMetro').addEventListener('change', () => $('mMetro').classList.toggle('on', S.metro));
+$('mMore').onclick = e => { e.stopPropagation(); $('htools').classList.toggle('open'); $('mMore').classList.toggle('on', $('htools').classList.contains('open')); };
+// fecha o painel "Mais" ao tocar fora dele
+document.addEventListener('pointerdown', e => {
+  const ht = $('htools');
+  if(ht.classList.contains('open') && !ht.contains(e.target) && !$('mMore').contains(e.target) && !$('modal').contains(e.target)){
+    ht.classList.remove('open'); $('mMore').classList.remove('on');
+  }
+}, true);
 const ms = $('masterStrip');
 const masterStrip = {fader: ms.querySelector('.fader'), fdb: ms.querySelector('.fdb'), pk: ms.querySelector('.pk'), cv: ms.querySelector('canvas')};
 function setMasterDb(db, noSave){
