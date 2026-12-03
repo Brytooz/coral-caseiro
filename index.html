@@ -154,6 +154,7 @@ input[type=range]{accent-color:var(--accent)}
     <label title="Ligado: 4 cliques no tempo do BPM antes de gravar. Desligado: contagem silenciosa de 3 segundos."><input type="checkbox" id="cCount" checked> Contagem com cliques</label>
     <label title="Compensação automática de atraso aplicada em cada gravação nova. Se suas gravações sempre ficam atrasadas, coloque aqui quantos ms você costuma puxar para a esquerda.">Latência <input type="number" id="nLat" min="0" max="1000" value="0"> ms</label>
     <button id="bLat" title="Mede sozinho o atraso entre o som que sai e o que o microfone grava">🎯 Medir latência</button>
+    <button id="bCal" title="Depois de arrastar a última voz gravada até ela encaixar, clique aqui: o programa soma esse ajuste à latência">📏 Corrigir pela última voz</button>
   </div>
   <div class="grp">
     <label>Zoom <input type="range" id="rZoom" min="10" max="600" value="60"></label>
@@ -245,6 +246,25 @@ function download(blob, name){const a=el('a'); a.href=URL.createObjectURL(blob);
 async function resume(){ if(ctx.state!=='running') await ctx.resume(); }
 function calcNorm(buf){ let pk = 0; for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c); for(let i=0;i<d.length;i+=4){const a=Math.abs(d[i]); if(a>pk) pk=a;}} return 0.95/Math.max(pk, 0.05); }
 function clipEnd(c){ return c.offset + c.buffer.duration; }
+// onde a gravação desta voz começava de verdade (contando o pedaço do início que já foi cortado)
+function origStart(t){ return t.clips.length ? Math.min(...t.clips.map(c => c.offset - (c.head || 0))) : 0; }
+// nada fica antes do 00:00: se um trecho foi empurrado para antes do zero, o começo dele é cortado
+function trimBeforeZero(t){
+  let changed = false;
+  for(const c of t.clips.slice()){
+    if(c.offset >= 0) continue;
+    changed = true;
+    if(clipEnd(c) <= 0.02){ t.clips = t.clips.filter(x => x !== c); removeSel(c); continue; }
+    const sr = c.buffer.sampleRate, n = Math.round(-c.offset * sr), nc = c.buffer.numberOfChannels;
+    const b = new AudioBuffer({length: c.buffer.length - n, sampleRate: sr, numberOfChannels: nc});
+    for(let ch=0; ch<nc; ch++) b.copyToChannel(c.buffer.getChannelData(ch).subarray(n), ch);
+    const nc2 = newClip({buffer: b, offset: 0, norm: c.norm, head: (c.head || 0) + n/sr});
+    const wasSel = isSel(c); removeSel(c);
+    t.clips.splice(t.clips.indexOf(c), 1, nc2); saveAudio(nc2);
+    if(wasSel) S.sel.push({t, c: nc2});
+  }
+  if(changed){ renderClips(t); updateTrackUI(t); }
+}
 function trackStart(t){ return t.clips.length ? Math.min(...t.clips.map(c=>c.offset)) : 0; }
 
 /* ---------- faixas ---------- */
@@ -253,7 +273,7 @@ function audible(t){return anySolo()? t.solo : !t.mute;}
 function applyGains(){for(const t of S.tracks){t.gain.gain.setTargetAtTime(audible(t)?t.vol:0, ctx.currentTime, 0.01); t.dom.row.classList.toggle('muted', !audible(t));}}
 
 function newClip(d){
-  const c = {id: d.id || nextId++, buffer: d.buffer, offset: d.offset || 0, norm: d.norm || 1};
+  const c = {id: d.id || nextId++, buffer: d.buffer, offset: d.offset || 0, norm: d.norm || 1, head: d.head || 0};
   nextId = Math.max(nextId, c.id + 1);
   return c;
 }
@@ -299,10 +319,8 @@ function buildDom(t){
   q('.pk').onclick = () => { t.meter.max = -100; };
   const nudge = (e, dir) => { if(!t.clips.length || S.recording) return; pushUndo();
     let step = dir * (e.shiftKey ? 0.001 : 0.010);
-    const start = trackStart(t);
-    if(start + step < 0) step = -Math.max(0, start);      // não passa antes do 00:00
-    if(step === 0) return;
     for(const cl of t.clips){ cl.offset = +(cl.offset + step).toFixed(4); placeClip(cl); }
+    trimBeforeZero(t);
     updateTrackUI(t); layout(); replayIfPlaying(); saveMeta(); };
   q('.nl').onclick = e => nudge(e, -1);
   q('.nr').onclick = e => nudge(e, +1);
@@ -448,20 +466,19 @@ function makeClipEl(t, c){
     ce.setPointerCapture(e.pointerId);
     // arrastar: move todos os trechos selecionados juntos, sem deixar nenhum passar antes do 00:00
     const group = S.sel.slice(), orig = group.map(g => g.c.offset);
-    const limit = -Math.max(0, Math.min(...orig));
     const x0 = e.clientX; let last = x0, d = 0, moving = false;
     const mv = ev => {
       if(!moving){ if(Math.abs(ev.clientX - x0) < 4) return; moving = true; pushUndo(); group.forEach(g => g.c.el && g.c.el.classList.add('drag')); }
       const dx = ev.clientX - last; last = ev.clientX;
       d += (dx / S.pps) * (ev.shiftKey ? 0.1 : 1);
-      const dd = Math.max(limit, d);
+      const dd = d;
       group.forEach((g, i) => { g.c.offset = orig[i] + dd; placeClip(g.c); });
       new Set(group.map(g => g.t)).forEach(updateTrackUI);
     };
     const up = () => {
       ce.removeEventListener('pointermove', mv); ce.removeEventListener('pointerup', up); ce.removeEventListener('pointercancel', up);
       group.forEach(g => g.c.el && g.c.el.classList.remove('drag'));
-      if(moving){ group.forEach(g => { g.c.offset = +g.c.offset.toFixed(4); }); layout(); replayIfPlaying(); saveMeta(); }
+      if(moving){ group.forEach(g => { g.c.offset = +g.c.offset.toFixed(4); }); new Set(group.map(g => g.t)).forEach(trimBeforeZero); layout(); replayIfPlaying(); saveMeta(); }
       else if(onClick) onClick();
     };
     ce.addEventListener('pointermove', mv); ce.addEventListener('pointerup', up); ce.addEventListener('pointercancel', up);
@@ -481,7 +498,7 @@ function selectAll(){ setSel(null); S.tracks.forEach(t => t.clips.forEach(c => a
 function updateTrackUI(t){
   t.dom.m.classList.toggle('on', t.mute); t.dom.m.classList.toggle('mute', t.mute);
   t.dom.s.classList.toggle('on', t.solo); t.dom.s.classList.toggle('solo', t.solo);
-  t.dom.off.textContent = t.clips.length ? fmtOff(trackStart(t)) : '—';
+  t.dom.off.textContent = t.clips.length ? fmtOff(origStart(t)) : '—';
   const isRec = S.recording && S.recording.track === t;
   t.dom.r.classList.toggle('active', !!isRec);
   t.dom.r.textContent = isRec ? '■' : '●';
@@ -500,7 +517,7 @@ function updateEmpty(){ $('empty').style.display = S.tracks.length ? 'none' : 'b
   $('count').textContent = S.tracks.length ? S.tracks.length + (S.tracks.length>1?' vozes':' voz') : ''; }
 
 /* ---------- cortar / excluir / desfazer ---------- */
-function snapshot(){ return S.tracks.map(t => ({t, clips: t.clips.map(c => ({id:c.id, buffer:c.buffer, offset:c.offset, norm:c.norm}))})); }
+function snapshot(){ return S.tracks.map(t => ({t, clips: t.clips.map(c => ({id:c.id, buffer:c.buffer, offset:c.offset, norm:c.norm, head:c.head || 0}))})); }
 function pushUndo(){ undoStack.push(snapshot()); if(undoStack.length > 50) undoStack.shift(); }
 function undo(){
   if(S.recording) return;
@@ -523,8 +540,8 @@ function splitClip(t, c, pos){
   const b1 = new AudioBuffer({length:n, sampleRate:sr, numberOfChannels:nc});
   const b2 = new AudioBuffer({length:len-n, sampleRate:sr, numberOfChannels:nc});
   for(let ch=0; ch<nc; ch++){ const d = c.buffer.getChannelData(ch); b1.copyToChannel(d.subarray(0, n), ch); b2.copyToChannel(d.subarray(n), ch); }
-  const c1 = newClip({buffer:b1, offset:c.offset, norm:c.norm});
-  const c2 = newClip({buffer:b2, offset:+(c.offset + n/sr).toFixed(6), norm:c.norm});
+  const c1 = newClip({buffer:b1, offset:c.offset, norm:c.norm, head:c.head || 0});
+  const c2 = newClip({buffer:b2, offset:+(c.offset + n/sr).toFixed(6), norm:c.norm, head:(c.head || 0) + n/sr});
   t.clips.splice(t.clips.indexOf(c), 1, c1, c2);
   saveAudio(c1); saveAudio(c2);
   return c2;
@@ -897,12 +914,14 @@ async function stopRecording(){
   const data = new Float32Array(R.len); let o = 0;
   for(const c of R.chunks){ data.set(c, o); o += c.length; }
   let off = R.fromPos - S.latency/1000, d = data;
+  const head = 0;   // o corte da própria compensação não conta como "puxada"
   if(off < 0){ d = data.subarray(Math.min(data.length-1, Math.round(-off*R.sr))); off = 0; }
   const buf = new AudioBuffer({length:d.length, sampleRate:R.sr, numberOfChannels:1});
   buf.copyToChannel(d, 0);
-  const c = newClip({buffer:buf, offset:+off.toFixed(4)});
+  const c = newClip({buffer:buf, offset:+off.toFixed(4), head});
   t.clips = [c];
   renderClips(t); saveAudio(c);
+  S.lastRec = {id: t.id, lat: S.latency, start: c.offset - c.head};   // para a calibração "Corrigir pela última voz"
   layout(); updateTransportUI(); movePlayhead(); saveMeta();
 }
 
@@ -1191,6 +1210,38 @@ async function runClapTest(){
   showLatencyResult(ms, '<p><small>Palmas aproveitadas: ' + good.length + ' de 8 (variação de ' + spread + ' ms). Como depende do seu tempo, se ainda sobrar um pequeno desalinhamento, ajuste o campo <b>Latência</b> uns 10–30 ms para mais.</small></p>');
 }
 
+/* ---------- calibração pela última voz gravada ----------
+   Se a voz nova ficou atrasada, a pessoa arrasta até encaixar; a diferença é o que faltou na latência. */
+function calibrateFromLast(){
+  if(S.recording) return;
+  const L = S.lastRec, t = L && S.tracks.find(x => x.id === L.id);
+  if(!t || !t.clips.length){
+    modal('📏 Corrigir pela última voz', `
+      <p>Funciona assim:</p>
+      <p>1. Grave uma voz por cima de outra (com a contagem e o metrônomo ajudam).<br>
+      2. Se ela ficou atrasada ou adiantada, <b>arraste a voz nova</b> (ou use as setas ◀ ▶) até ela encaixar com a anterior.<br>
+      3. Clique em <b>📏 Corrigir pela última voz</b>: o programa soma esse ajuste à latência, e as próximas gravações já entram no lugar.</p>`,
+      [['OK', null, true]]);
+    return;
+  }
+  const delta = Math.round((L.start - origStart(t)) * 1000);    // ms movidos para a esquerda
+  if(Math.abs(delta) < 3){
+    modal('📏 Corrigir pela última voz', `<p>A última voz gravada foi <b>${t.name.replace(/</g,'&lt;')}</b>, e ela ainda está onde foi gravada.</p>
+      <p>Primeiro <b>arraste</b> essa voz (ou use as setas ◀ ▶) até ela encaixar com as outras, e depois clique aqui de novo.</p>`, [['OK', null, true]]);
+    return;
+  }
+  const newLat = Math.max(0, L.lat + delta);
+  modal('📏 Corrigir pela última voz', `
+    <p>Você moveu <b>${t.name.replace(/</g,'&lt;')}</b> ${Math.abs(delta)} ms para a ${delta > 0 ? 'esquerda' : 'direita'}.</p>
+    <p>A latência vai de <b>${L.lat} ms</b> para:</p><div class="big">${newLat} ms</div>
+    <small>As próximas gravações já vão entrar no lugar. Se a primeira voz também ficou fora do metrônomo, mova ela ${Math.abs(delta)} ms para a ${delta > 0 ? 'esquerda' : 'direita'} também (ou regrave).</small>`,
+    [['Cancelar', null], ['Usar ' + newLat + ' ms', () => {
+      S.latency = newLat; $('nLat').value = newLat;
+      S.lastRec = {id: t.id, lat: newLat, start: origStart(t)};
+      saveMeta(); closeModal(); hint('Latência ajustada para ' + newLat + ' ms');
+    }, true]]);
+}
+
 /* ---------- importar / exportar ---------- */
 async function importFiles(files){
   await resume();
@@ -1261,9 +1312,9 @@ async function dbClear(){ try{ const d = await db(); d.transaction('kv','readwri
 let metaT;
 function saveMeta(){ clearTimeout(metaT); metaT = setTimeout(() => dbPut('meta', {
   v: 2,
-  settings: {bpm:S.bpm, metro:S.metro, countIn:S.countIn, latency:S.latency, micId:S.micId || '', pps:S.pps, masterDb:S.masterDb, mixer:!$('mixer').classList.contains('hidden')},
+  settings: {bpm:S.bpm, metro:S.metro, countIn:S.countIn, latency:S.latency, micId:S.micId || '', lastRec:S.lastRec || null, pps:S.pps, masterDb:S.masterDb, mixer:!$('mixer').classList.contains('hidden')},
   tracks: S.tracks.map(t => ({id:t.id, name:t.name, color:t.color, db:t.db, mute:t.mute, solo:t.solo,
-    clips: t.clips.map(c => ({id:c.id, offset:c.offset}))}))
+    clips: t.clips.map(c => ({id:c.id, offset:c.offset, head:c.head || 0}))}))
 }), 300); }
 function saveAudio(c){
   if(stored.has(c.id)) return;
@@ -1281,7 +1332,7 @@ async function load(){
   if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   const meta = await dbGet('meta'); if(!meta) return;
   const st = meta.settings || {};
-  S.bpm = st.bpm || 90; S.metro = !!st.metro; S.countIn = st.countIn !== false; S.latency = st.latency || 0; S.pps = st.pps || 60; S.micId = st.micId || '';
+  S.bpm = st.bpm || 90; S.metro = !!st.metro; S.countIn = st.countIn !== false; S.latency = st.latency || 0; S.pps = st.pps || 60; S.micId = st.micId || ''; S.lastRec = st.lastRec || null;
   $('nBpm').value = S.bpm; $('cMetro').checked = S.metro; $('cCount').checked = S.countIn; $('nLat').value = S.latency; $('rZoom').value = S.pps;
   setMasterDb(st.masterDb || 0, true);
   if(st.mixer === false) toggleMixer(false);
@@ -1290,7 +1341,7 @@ async function load(){
   for(const m of tracks){
     const clips = [];
     if(m.clips){
-      for(const cm of m.clips){ const b = toBuf(await dbGet('clip:'+cm.id)); if(b){ clips.push({id:cm.id, buffer:b, offset:cm.offset}); stored.add(cm.id); } }
+      for(const cm of m.clips){ const b = toBuf(await dbGet('clip:'+cm.id)); if(b){ clips.push({id:cm.id, buffer:b, offset:cm.offset, head:cm.head || 0}); stored.add(cm.id); } }
     } else {                                  // projeto salvo na versão anterior
       const b = toBuf(await dbGet('audio:'+m.id)); if(b) clips.push({buffer:b, offset:m.offset || 0});
     }
@@ -1312,6 +1363,7 @@ $('bCut').onclick = cut;
 $('bDel').onclick = deleteSel;
 $('bUndo').onclick = undo;
 $('bLat').onclick = latencyIntro;
+$('bCal').onclick = calibrateFromLast;
 $('cMetro').onchange = e => { S.metro = e.target.checked; if(S.playing){ if(S.metro) startMetro(ctx.currentTime + 0.05, curPos() + 0.05); else clearInterval(metroTimer); } saveMeta(); };
 $('cCount').onchange = e => { S.countIn = e.target.checked; saveMeta(); };
 $('nBpm').onchange = e => { S.bpm = Math.min(300, Math.max(30, +e.target.value || 90)); e.target.value = S.bpm; if(S.playing && S.metro) startMetro(ctx.currentTime + 0.05, curPos() + 0.05); saveMeta(); };
