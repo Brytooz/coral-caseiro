@@ -776,18 +776,37 @@ function updateTransportUI(){
 }
 
 /* ---------- gravação ---------- */
+// abre o microfone escolhido (S.micId; vazio = padrão do aparelho). Se trocar de microfone, reconecta.
+let workletReady = false;
 async function ensureMic(){
-  if(mic) return;
-  const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
-  const url = URL.createObjectURL(new Blob([WORKLET], {type:'application/javascript'}));
-  await ctx.audioWorklet.addModule(url);
+  const want = S.micId || '';
+  if(mic && mic.id === want) return;
+  const cons = {echoCancellation:false, noiseSuppression:false, autoGainControl:false};
+  if(want) cons.deviceId = {exact: want};
+  let stream;
+  try{ stream = await navigator.mediaDevices.getUserMedia({audio: cons}); }
+  catch(err){
+    if(!want || !/Overconstrained|NotFound|NotReadable/.test(err.name)) throw err;
+    // o microfone escolhido não está disponível agora (ex.: fone desligado): usa o padrão nesta sessão,
+    // mas guarda a escolha para quando ele voltar
+    delete cons.deviceId;
+    stream = await navigator.mediaDevices.getUserMedia({audio: cons});
+    hint('Microfone escolhido não encontrado — usando o padrão do aparelho');
+  }
+  if(!workletReady){
+    const url = URL.createObjectURL(new Blob([WORKLET], {type:'application/javascript'}));
+    await ctx.audioWorklet.addModule(url);
+    recNode = new AudioWorkletNode(ctx, 'rec', {numberOfInputs:1, numberOfOutputs:1, channelCount:1, channelCountMode:'explicit'});
+    const z = ctx.createGain(); z.gain.value = 0;
+    recNode.connect(z); z.connect(ctx.destination);
+    recNode.port.onmessage = onChunk;
+    micAn = ctx.createAnalyser(); micAn.fftSize = 2048;
+    workletReady = true;
+  }
+  if(mic){ try{ mic.src.disconnect(); }catch(_){} mic.stream.getTracks().forEach(tr => tr.stop()); }
   const src = ctx.createMediaStreamSource(stream);
-  micAn = ctx.createAnalyser(); micAn.fftSize = 2048; src.connect(micAn);
-  recNode = new AudioWorkletNode(ctx, 'rec', {numberOfInputs:1, numberOfOutputs:1, channelCount:1, channelCountMode:'explicit'});
-  const z = ctx.createGain(); z.gain.value = 0;
-  src.connect(recNode); recNode.connect(z); z.connect(ctx.destination);
-  recNode.port.onmessage = onChunk;
-  mic = {stream, src};
+  src.connect(micAn); src.connect(recNode);
+  mic = {stream, src, id: want};
 }
 
 function onChunk(e){
@@ -985,14 +1004,43 @@ function closeModal(){ $('modal').classList.remove('show'); }
 /* ---------- medir a latência sozinho ----------
    Toca bipes e grava pelo microfone ao mesmo tempo. Como o programa sabe o instante exato
    em que mandou cada bipe, mede quanto tempo o som demorou para aparecer na gravação. */
-function latencyIntro(){
+async function latencyIntro(){
   if(S.recording) return;
+  modal('🎯 Medir latência', '<p>Abrindo o microfone…</p>', [['Cancelar', null]]);
+  try{ await resume(); await ensureMic(); }
+  catch(err){ modal('🎯 Medir latência', '<p>Não consegui acessar o microfone: ' + err.message + '</p>', [['Fechar', null, true]]); return; }
+  let mics = [];
+  try{ mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications'); }catch(_){}
+  const opts = ['<option value="">Padrão do aparelho</option>'].concat(mics.map((d, i) =>
+    '<option value="' + d.deviceId + '"' + (d.deviceId === (S.micId || '') ? ' selected' : '') + '>' + (d.label || ('Microfone ' + (i+1))).replace(/</g, '&lt;') + '</option>')).join('');
   modal('🎯 Medir latência', `
+    <p><b>Microfone (entrada de som):</b><br>
+    <select id="micSel" style="width:100%;margin:4px 0 6px;padding:6px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;font:inherit">${opts}</select>
+    <canvas id="micLvl" style="width:100%;height:10px;display:block;border-radius:3px"></canvas>
+    <small>Fale ou bata palma: a barrinha tem que mexer. Esse mesmo microfone vai ser usado nas gravações.</small></p>
     <p>O programa vai tocar <b>8 bipes</b> e gravar pelo microfone ao mesmo tempo, para medir quanto o som atrasa.</p>
     <p>• Faça do <b>mesmo jeito que você grava</b>: se grava com <b>fone</b>, encoste um lado do fone no microfone; se usa a <b>caixa de som</b>, deixe o volume médio.<br>
     • Fique em <b>silêncio</b> durante o teste (uns 5 segundos).</p>
     <small>Se trocar de fone, microfone ou aparelho, vale medir de novo.</small>`,
     [['Cancelar', null], ['Começar', runLatencyTest, true]]);
+  const sel = $('micSel');
+  sel.onchange = async () => {
+    S.micId = sel.value; saveMeta();
+    try{ await ensureMic(); hint('Microfone trocado'); }
+    catch(err){ hint('Não consegui abrir esse microfone'); }
+  };
+  // medidor ao vivo do microfone enquanto a janela estiver aberta
+  const lv = $('micLvl'); let lvl = -100;
+  const draw = () => {
+    if(!document.body.contains(lv) || !$('modal').classList.contains('show')) return;
+    const db = readPeak(micAn); lvl = Math.max(db, lvl - 1.2);
+    const W = lv.clientWidth, H = lv.clientHeight; if(lv.width !== W){ lv.width = W; lv.height = H; }
+    const g = lv.getContext('2d'); g.fillStyle = '#0e0f12'; g.fillRect(0, 0, W, H);
+    const f = Math.max(0, Math.min(1, (lvl + 60) / 60));
+    g.fillStyle = lvl > -3 ? '#ff4d5e' : lvl > -12 ? '#f6c445' : '#3ddc84'; g.fillRect(0, 0, W * f, H);
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
 }
 
 async function runLatencyTest(){
@@ -1127,7 +1175,7 @@ async function dbClear(){ try{ const d = await db(); d.transaction('kv','readwri
 let metaT;
 function saveMeta(){ clearTimeout(metaT); metaT = setTimeout(() => dbPut('meta', {
   v: 2,
-  settings: {bpm:S.bpm, metro:S.metro, countIn:S.countIn, latency:S.latency, pps:S.pps, masterDb:S.masterDb, mixer:!$('mixer').classList.contains('hidden')},
+  settings: {bpm:S.bpm, metro:S.metro, countIn:S.countIn, latency:S.latency, micId:S.micId || '', pps:S.pps, masterDb:S.masterDb, mixer:!$('mixer').classList.contains('hidden')},
   tracks: S.tracks.map(t => ({id:t.id, name:t.name, color:t.color, db:t.db, mute:t.mute, solo:t.solo,
     clips: t.clips.map(c => ({id:c.id, offset:c.offset}))}))
 }), 300); }
@@ -1147,7 +1195,7 @@ async function load(){
   if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   const meta = await dbGet('meta'); if(!meta) return;
   const st = meta.settings || {};
-  S.bpm = st.bpm || 90; S.metro = !!st.metro; S.countIn = st.countIn !== false; S.latency = st.latency || 0; S.pps = st.pps || 60;
+  S.bpm = st.bpm || 90; S.metro = !!st.metro; S.countIn = st.countIn !== false; S.latency = st.latency || 0; S.pps = st.pps || 60; S.micId = st.micId || '';
   $('nBpm').value = S.bpm; $('cMetro').checked = S.metro; $('cCount').checked = S.countIn; $('nLat').value = S.latency; $('rZoom').value = S.pps;
   setMasterDb(st.masterDb || 0, true);
   if(st.mixer === false) toggleMixer(false);
