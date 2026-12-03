@@ -704,7 +704,7 @@ function startPlayback(at, fromPos, excludeId){
   requestAnimationFrame(loop);
 }
 
-async function play(){ await resume(); startPlayback(ctx.currentTime + 0.05, S.pos, null); }
+async function play(){ await resume(); if(maxEnd() > 0 && S.pos >= maxEnd() - 0.05) S.pos = 0; startPlayback(ctx.currentTime + 0.05, S.pos, null); }
 
 function stopPlayback(){
   const p = shownPos();
@@ -733,7 +733,7 @@ function loop(){
   // segue o cursor
   const sc = $('scroller'), x = CTL + p*S.pps, view = sc.clientWidth;
   if(x > sc.scrollLeft + view - 40 || x < sc.scrollLeft + CTL) sc.scrollLeft = x - CTL - 40;
-  if(!S.recording && !S.metro && maxEnd() > 0 && p > maxEnd() + 0.3){ stopPlayback(); S.pos = 0; movePlayhead(); return; }
+  if(!S.recording && maxEnd() > 0 && p >= maxEnd()){ stopPlayback(); S.pos = maxEnd(); movePlayhead(); return; }   // para no fim do último áudio
   requestAnimationFrame(loop);
 }
 
