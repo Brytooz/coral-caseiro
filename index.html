@@ -1021,8 +1021,9 @@ async function latencyIntro(){
     <p>O programa vai tocar <b>8 bipes</b> e gravar pelo microfone ao mesmo tempo, para medir quanto o som atrasa.</p>
     <p>• Faça do <b>mesmo jeito que você grava</b>: se grava com <b>fone</b>, encoste um lado do fone no microfone; se usa a <b>caixa de som</b>, deixe o volume médio.<br>
     • Fique em <b>silêncio</b> durante o teste (uns 5 segundos).</p>
-    <small>Se trocar de fone, microfone ou aparelho, vale medir de novo.</small>`,
-    [['Cancelar', null], ['Começar', runLatencyTest, true]]);
+    <small>Se trocar de fone, microfone ou aparelho, vale medir de novo.${devLatText()}</small>
+    <p style="margin-top:10px"><b>Usando fone Bluetooth?</b> O teste de bipes costuma não funcionar com ele. Use o <b>👏 teste com palmas</b>.</p>`,
+    [['Cancelar', null], ['👏 Teste com palmas', clapIntro], ['Começar (bipes)', runLatencyTest, true]]);
   const sel = $('micSel');
   sel.onchange = async () => {
     S.micId = sel.value; saveMeta();
@@ -1092,17 +1093,90 @@ async function runLatencyTest(){
     modal('🎯 Não deu para medir', `
       <p>Não consegui ouvir os bipes direito na gravação${ok ? ' (os resultados variaram demais)' : ''}.</p>
       <p>Tente de novo com o som um pouco <b>mais alto</b>, o fone <b>encostado no microfone</b> (ou sem fone, pela caixa de som) e o ambiente em silêncio.</p>`,
-      [['Fechar', null], ['Tentar de novo', runLatencyTest, true]]);
+      [['Fechar', null], ['👏 Teste com palmas', clapIntro], ['Tentar de novo', runLatencyTest, true]]);
     return;
   }
-  const ms = Math.round(med);
+  showLatencyResult(Math.round(med));
+}
+
+function devLatText(){
+  const o = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+  return o > 0 ? '<br>Este aparelho informa um atraso de saída de cerca de ' + Math.round(o*1000) + ' ms (só a saída; o total costuma ser maior).' : '';
+}
+
+function showLatencyResult(ms, extra){
   const prev = S.latency;
   S.latency = ms; $('nLat').value = ms; saveMeta();
   modal('🎯 Latência medida', `
     <div class="big">${ms} ms</div>
     <p>Pronto! As <b>próximas gravações</b> já vão entrar no lugar certo, compensando esse atraso.</p>
-    <small>As vozes que já estavam gravadas não foram mexidas${prev ? ' (antes estava em ' + prev + ' ms)' : ''}.</small>`,
+    ${extra || ''}
+    <small>As vozes que já estavam gravadas não foram mexidas${prev ? ' (antes estava em ' + prev + ' ms)' : ''}. Se alguma ficou desalinhada, dá pra selecionar e arrastar.</small>`,
     [['OK', null, true]]);
+}
+
+/* ---------- teste com palmas (funciona com fone Bluetooth) ----------
+   Toca cliques no fone; a pessoa bate palma junto. O atraso entre o clique mandado e a palma
+   que chega na gravação é o mesmo atraso de quando ela canta ouvindo as outras vozes. */
+function clapIntro(){
+  modal('👏 Teste com palmas', `
+    <p>Coloque o fone do jeito que você grava. Você vai ouvir <b>4 cliques de preparação</b> e depois <b>8 cliques</b>.</p>
+    <p>Nos 8 cliques, <b>bata uma palma bem marcada junto com cada clique</b>, no tempo, como se estivesse tocando junto. Não tente adiantar nem compensar nada: só acompanhe o que você ouve.</p>
+    <small>Dica: palma forte e seca, perto do microfone. Se errar alguma, tudo bem — o programa descarta as que fugirem muito.</small>`,
+    [['Cancelar', null], ['Começar', runClapTest, true]]);
+}
+
+async function runClapTest(){
+  modal('👏 Bata palma junto com os cliques', '<p>Primeiro 4 cliques para preparar, depois bata palma nos 8 seguintes.</p><div class="big" id="latN">prepare…</div>', []);
+  try{ await resume(); await ensureMic(); }
+  catch(err){ modal('👏 Teste com palmas', '<p>Não consegui acessar o microfone: ' + err.message + '</p>', [['Fechar', null, true]]); return; }
+  if(S.playing) stopPlayback();
+  const sr = ctx.sampleRate, gap = 0.8, PRE = 4, N = 8;
+  const t0 = ctx.currentTime + 0.6;                 // primeiro clique de preparação
+  const tc = i => t0 + (PRE + i) * gap;             // clique i dos 8 que contam
+  for(let i=0;i<PRE+N;i++) click(t0 + i*gap, i < PRE ? i === 0 : true);
+  S.meas = {chunks: []};
+  recNode.port.postMessage(true);
+  const endT = tc(N - 1) + gap;
+  await new Promise(res => { const iv = setInterval(() => {
+    const k = Math.floor((ctx.currentTime - tc(0) + 0.2) / gap) + 1;
+    const n = $('latN'); if(n) n.textContent = k < 1 ? 'prepare…' : '👏 ' + Math.min(N, k) + ' / ' + N;
+    if(ctx.currentTime >= endT){ clearInterval(iv); res(); }
+  }, 50); });
+  recNode.port.postMessage(false);
+  await new Promise(r => setTimeout(r, 150));
+  const chunks = S.meas.chunks; S.meas = null;
+  const F0 = Math.round((tc(0) - 0.6) * sr), len = Math.round((endT - tc(0) + 0.8) * sr);
+  const x = new Float32Array(len);
+  for(const {f, d} of chunks){ for(let i=0;i<d.length;i++){ const j = f - F0 + i; if(j >= 0 && j < len) x[j] = d[i]; } }
+  // envelope em blocos de 2 ms
+  const B = Math.max(1, Math.round(0.002 * sr)), nb = Math.floor(len / B), env = new Float32Array(nb);
+  for(let k=0;k<nb;k++){ let m = 0; for(let i=k*B;i<(k+1)*B;i++){ const a = Math.abs(x[i]); if(a > m) m = a; } env[k] = m; }
+  let peak = 0; for(const v of env) if(v > peak) peak = v;
+  const sorted = Array.from(env).sort((a,b) => a-b), floor = sorted[Math.floor(sorted.length*0.3)];
+  const thr = Math.max(0.02, floor * 4, peak * 0.2);
+  const delays = [];
+  for(let i=0;i<N;i++){
+    const ci = (tc(i) - (tc(0) - 0.6)) * sr / B;                 // clique em blocos
+    const a = Math.max(3, Math.floor(ci - 0.2*sr/B)), b = Math.min(nb, Math.floor(ci + 0.55*sr/B));
+    for(let k=a;k<b;k++){
+      if(env[k] > thr && env[k-1] < thr*0.5 && env[k-2] < thr*0.5 && env[k-3] < thr*0.5){ delays.push((k - ci) * B / sr * 1000); break; }
+    }
+  }
+  delays.sort((a,b) => a-b);
+  const med = delays.length ? delays[Math.floor(delays.length/2)] : 0;
+  const good = delays.filter(d => Math.abs(d - med) <= 60);
+  if(good.length < 5){
+    modal('👏 Não deu para medir', `
+      <p>Só consegui ouvir ${delays.length} de 8 palmas${delays.length >= 5 ? ', e elas ficaram muito irregulares' : ''}.</p>
+      <p>Tente de novo com palmas <b>mais fortes</b>, perto do microfone, e acompanhando bem o ritmo dos cliques.</p>`,
+      [['Fechar', null], ['Tentar de novo', runClapTest, true]]);
+    return;
+  }
+  const avg = good.reduce((a,b) => a+b, 0) / good.length;
+  const ms = Math.max(0, Math.round(avg));
+  const spread = Math.round(good[good.length-1] - good[0]);
+  showLatencyResult(ms, '<p><small>Palmas aproveitadas: ' + good.length + ' de 8 (variação de ' + spread + ' ms). Como depende do seu tempo, se ainda sobrar um pequeno desalinhamento, ajuste o campo <b>Latência</b> uns 10–30 ms para mais.</small></p>');
 }
 
 /* ---------- importar / exportar ---------- */
