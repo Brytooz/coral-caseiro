@@ -82,6 +82,19 @@ input[type=range]{accent-color:var(--accent)}
 #drop{position:fixed;inset:0;background:rgba(32,213,196,.12);border:3px dashed var(--accent);display:none;align-items:center;justify-content:center;font-size:20px;z-index:50;pointer-events:none}
 #drop.show{display:flex}
 #hmain,#htools{display:contents}
+.ctl .grip{cursor:grab;color:var(--muted);font-size:15px;line-height:1;padding:2px 1px;touch-action:none;user-select:none}
+.ctl .grip:hover{color:var(--text)}
+.row.moving{opacity:.85;outline:2px solid var(--accent);outline-offset:-2px;position:relative;z-index:6}
+.row.moving .grip{cursor:grabbing}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:100;padding:16px}
+#modal.show{display:flex}
+#modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;max-width:460px;width:100%;padding:18px 20px;line-height:1.5}
+#modal h2{margin:0 0 8px;font-size:17px;color:var(--accent)}
+#modal .msg{color:var(--text);font-size:14px}
+#modal .msg small{color:var(--muted)}
+#modal .big{font-size:30px;font-weight:700;color:var(--accent);margin:8px 0}
+#modal .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+#modal .btns .pri{background:var(--accent);color:#06201e;border-color:var(--accent);font-weight:600}
 /* ---------- celular ---------- */
 @media (max-width: 760px){
   :root{--ctl:128px;--h:104px}
@@ -137,6 +150,7 @@ input[type=range]{accent-color:var(--accent)}
     <label>BPM <input type="number" id="nBpm" min="30" max="300" value="90"></label>
     <label title="Ligado: 4 cliques no tempo do BPM antes de gravar. Desligado: contagem silenciosa de 3 segundos."><input type="checkbox" id="cCount" checked> Contagem com cliques</label>
     <label title="Compensação automática de atraso aplicada em cada gravação nova. Se suas gravações sempre ficam atrasadas, coloque aqui quantos ms você costuma puxar para a esquerda.">Latência <input type="number" id="nLat" min="0" max="1000" value="0"> ms</label>
+    <button id="bLat" title="Mede sozinho o atraso entre o som que sai e o que o microfone grava">🎯 Medir latência</button>
   </div>
   <div class="grp">
     <label>Zoom <input type="range" id="rZoom" min="10" max="600" value="60"></label>
@@ -167,6 +181,8 @@ input[type=range]{accent-color:var(--accent)}
     4. Use <b>M</b> (mudo) e <b>S</b> (solo) para escutar só as vozes que quiser.<br>
     5. Para tirar um pedaço: arraste a linha azul até o ponto, clique no áudio e use <b>✂ Cortar</b> (tecla <b>C</b>). Depois clique no pedaço que não quer e use <b>✕ Excluir trecho</b> (tecla <b>Delete</b>). Errou? Use <b>Ctrl+Z</b>.</p>
     <p><b>Volume de cada voz:</b> suba ou desça a <b>linha branca</b> que passa por dentro do áudio (duplo clique volta para 0 dB). Ao lado do nome de cada voz tem um medidor: o ideal costuma ficar entre <b>−12 e −6</b> (faixa verde). O <b>volume geral</b> fica no painel da direita.</p>
+    <p><b>Mudar a ordem das vozes:</b> segure o <b>⠿</b> ao lado do nome e arraste para cima ou para baixo.</p>
+    <p><b>Antes da primeira gravação</b>, clique em <b>🎯 Medir latência</b>: o programa descobre sozinho o atraso do seu fone/microfone e já grava tudo no lugar certo.</p>
     <p>Tudo fica salvo neste navegador, então dá pra fechar e voltar depois.</p>
   </div>
 </div>
@@ -180,6 +196,7 @@ input[type=range]{accent-color:var(--accent)}
 </div>
 </div>
 <div id="hint"></div>
+<div id="modal"><div class="box"><h2 id="mTitle"></h2><div class="msg" id="mMsg"></div><div class="btns" id="mBtns"></div></div></div>
 <div id="drop">Solte os arquivos de áudio aqui</div>
 
 <script>
@@ -259,11 +276,12 @@ function addTrack(opts={}){
 function buildDom(t){
   const row=el('div','row'), c=el('div','ctl'), lane=el('div','lane');
   c.innerHTML = `
-    <div class="ln"><span class="dot"></span><input class="nm" spellcheck="false"><span class="vlab" title="Volume desta voz (duplo clique volta para 0 dB)"></span><button class="del" title="Apagar esta voz inteira">🗑</button></div>
+    <div class="ln"><span class="grip" title="Arraste para cima ou para baixo para mudar a ordem das vozes">⠿</span><span class="dot"></span><input class="nm" spellcheck="false"><span class="vlab" title="Volume desta voz (duplo clique volta para 0 dB)"></span><button class="del" title="Apagar esta voz inteira">🗑</button></div>
     <div class="ln"><button class="r recbtn" title="Regravar esta voz">●</button><button class="m" title="Mudo">M</button><button class="s" title="Solo (ouvir só esta)">S</button></div>
     <div class="ln"><canvas class="hm" title="Nível da voz (o ideal é a faixa verde, entre −12 e −6 dB)"></canvas><span class="pk" title="Pico (clique para zerar)">—</span></div>
     <div class="ln"><button class="nl" title="Mover a voz inteira 10 ms para a esquerda (Shift: 1 ms)">◀</button><span class="off"></span><button class="nr" title="Mover a voz inteira 10 ms para a direita (Shift: 1 ms)">▶</button><button class="dl" title="Baixar esta voz em WAV (já com a posição ajustada)">⤓<span class="tx"> WAV</span></button></div>`;
   const q = s => c.querySelector(s);
+  q('.grip').addEventListener('pointerdown', e => dragRow(e, t));
   q('.dot').style.background = t.color;
   const nm = q('.nm'); nm.value = t.name;
   nm.oninput = () => { t.name = nm.value; t.clips.forEach(cl => { if(cl.cn) cl.cn.textContent = t.name; }); saveMeta(); };
@@ -744,6 +762,7 @@ async function ensureMic(){
 }
 
 function onChunk(e){
+  if(S.meas){ S.meas.chunks.push(e.data); return; }
   const R = S.recording; if(!R) return;
   let {f, d} = e.data;
   if(f + d.length <= R.startFrame) return;
@@ -825,6 +844,123 @@ async function stopRecording(){
   t.clips = [c];
   renderClips(t); saveAudio(c);
   layout(); updateTransportUI(); movePlayhead(); saveMeta();
+}
+
+/* ---------- mudar a ordem das vozes ---------- */
+function dragRow(e, t){
+  if(S.recording || e.button !== 0) return;
+  e.preventDefault();
+  const row = t.dom.row, sc = $('scroller');
+  row.classList.add('moving');
+  const pid = e.pointerId;
+  const mv = ev => {
+    if(ev.pointerId !== pid) return;
+    ev.preventDefault();
+    const others = S.tracks.filter(x => x !== t);
+    let idx = 0;
+    for(const o of others){ const r = o.dom.row.getBoundingClientRect(); if(ev.clientY > r.top + r.height/2) idx++; }
+    if(S.tracks.indexOf(t) !== idx){
+      others.splice(idx, 0, t); S.tracks = others;
+      const before = others[idx+1] ? others[idx+1].dom.row : null;
+      $('tracks').insertBefore(row, before);
+    }
+    const r = sc.getBoundingClientRect();
+    if(ev.clientY > r.bottom - 30) sc.scrollTop += 12; else if(ev.clientY < r.top + 40) sc.scrollTop -= 12;
+  };
+  const up = ev => {
+    if(ev.pointerId !== pid) return;
+    window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    row.classList.remove('moving'); saveMeta();
+  };
+  window.addEventListener('pointermove', mv, {passive:false}); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+}
+
+/* ---------- janela de mensagem ---------- */
+function modal(title, html, buttons){
+  $('mTitle').textContent = title; $('mMsg').innerHTML = html;
+  const bx = $('mBtns'); bx.innerHTML = '';
+  for(const [label, fn, pri] of (buttons || [])){
+    const b = el('button', pri ? 'pri' : ''); b.textContent = label;
+    b.onclick = () => { if(fn) fn(); else closeModal(); };
+    bx.appendChild(b);
+  }
+  $('modal').classList.add('show');
+}
+function closeModal(){ $('modal').classList.remove('show'); }
+
+/* ---------- medir a latência sozinho ----------
+   Toca bipes e grava pelo microfone ao mesmo tempo. Como o programa sabe o instante exato
+   em que mandou cada bipe, mede quanto tempo o som demorou para aparecer na gravação. */
+function latencyIntro(){
+  if(S.recording) return;
+  modal('🎯 Medir latência', `
+    <p>O programa vai tocar <b>8 bipes</b> e gravar pelo microfone ao mesmo tempo, para medir quanto o som atrasa.</p>
+    <p>• Faça do <b>mesmo jeito que você grava</b>: se grava com <b>fone</b>, encoste um lado do fone no microfone; se usa a <b>caixa de som</b>, deixe o volume médio.<br>
+    • Fique em <b>silêncio</b> durante o teste (uns 5 segundos).</p>
+    <small>Se trocar de fone, microfone ou aparelho, vale medir de novo.</small>`,
+    [['Cancelar', null], ['Começar', runLatencyTest, true]]);
+}
+
+async function runLatencyTest(){
+  modal('🎯 Medindo…', '<p>Fique em silêncio, tocando os bipes…</p><div class="big" id="latN">…</div>', []);
+  try{
+    await resume(); await ensureMic();
+  }catch(err){ modal('🎯 Medir latência', '<p>Não consegui acessar o microfone: ' + err.message + '</p>', [['Fechar', null, true]]); return; }
+  if(S.playing) stopPlayback();
+  const sr = ctx.sampleRate, N = 8, gap = 0.5, t0 = ctx.currentTime + 0.8;
+  const beep = when => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 2000;
+    g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(0.9, when + 0.001);
+    g.gain.setValueAtTime(0.9, when + 0.02); g.gain.linearRampToValueAtTime(0, when + 0.03);
+    o.connect(g); g.connect(ctx.destination); o.start(when); o.stop(when + 0.04);
+  };
+  for(let i=0;i<N;i++) beep(t0 + i*gap);
+  S.meas = {chunks: []};
+  recNode.port.postMessage(true);
+  const endT = t0 + N*gap + 0.4;
+  await new Promise(res => { const iv = setInterval(() => {
+    const k = Math.floor((ctx.currentTime - t0) / gap) + 1;
+    const n = $('latN'); if(n) n.textContent = k < 1 ? 'prepare…' : Math.min(N, k) + ' / ' + N;
+    if(ctx.currentTime >= endT){ clearInterval(iv); res(); }
+  }, 50); });
+  recNode.port.postMessage(false);
+  await new Promise(r => setTimeout(r, 150));
+  const chunks = S.meas.chunks; S.meas = null;
+  // junta tudo numa linha do tempo a partir de F0
+  const F0 = Math.round((t0 - 0.6) * sr), len = Math.round((N*gap + 1.0) * sr);
+  const x = new Float32Array(len);
+  for(const {f, d} of chunks){ for(let i=0;i<d.length;i++){ const j = f - F0 + i; if(j >= 0 && j < len) x[j] = d[i]; } }
+  // ruído de fundo antes do primeiro bipe
+  let noise = 0; for(let i=0; i<Math.round(0.5*sr); i++) noise = Math.max(noise, Math.abs(x[i]));
+  let peak = 0; for(let i=0;i<len;i++) peak = Math.max(peak, Math.abs(x[i]));
+  const thr = Math.max(0.01, noise * 3, peak * 0.25);
+  const delays = [];
+  if(peak > noise * 2.5){
+    for(let i=0;i<N;i++){
+      const idx = Math.round((t0 + i*gap) * sr) - F0, end = Math.min(len, idx + Math.round(0.4*sr));
+      for(let j=Math.max(0, idx); j<end; j++){ if(Math.abs(x[j]) > thr){ delays.push((j - idx) / sr * 1000); break; } }
+    }
+  }
+  delays.sort((a,b) => a-b);
+  const ok = delays.length >= 5;
+  const med = ok ? delays[Math.floor(delays.length/2)] : 0;
+  const spread = ok ? delays[delays.length-2] - delays[1] : 999;
+  if(!ok || spread > 20){
+    modal('🎯 Não deu para medir', `
+      <p>Não consegui ouvir os bipes direito na gravação${ok ? ' (os resultados variaram demais)' : ''}.</p>
+      <p>Tente de novo com o som um pouco <b>mais alto</b>, o fone <b>encostado no microfone</b> (ou sem fone, pela caixa de som) e o ambiente em silêncio.</p>`,
+      [['Fechar', null], ['Tentar de novo', runLatencyTest, true]]);
+    return;
+  }
+  const ms = Math.round(med);
+  const prev = S.latency;
+  S.latency = ms; $('nLat').value = ms; saveMeta();
+  modal('🎯 Latência medida', `
+    <div class="big">${ms} ms</div>
+    <p>Pronto! As <b>próximas gravações</b> já vão entrar no lugar certo, compensando esse atraso.</p>
+    <small>As vozes que já estavam gravadas não foram mexidas${prev ? ' (antes estava em ' + prev + ' ms)' : ''}.</small>`,
+    [['OK', null, true]]);
 }
 
 /* ---------- importar / exportar ---------- */
@@ -947,6 +1083,7 @@ $('bHome').onclick = () => { if(S.recording) return; const was = S.playing; if(w
 $('bCut').onclick = cut;
 $('bDel').onclick = deleteSel;
 $('bUndo').onclick = undo;
+$('bLat').onclick = latencyIntro;
 $('cMetro').onchange = e => { S.metro = e.target.checked; if(S.playing){ if(S.metro) startMetro(ctx.currentTime + 0.05, curPos() + 0.05); else clearInterval(metroTimer); } saveMeta(); };
 $('cCount').onchange = e => { S.countIn = e.target.checked; saveMeta(); };
 $('nBpm').onchange = e => { S.bpm = Math.min(300, Math.max(30, +e.target.value || 90)); e.target.value = S.bpm; if(S.playing && S.metro) startMetro(ctx.currentTime + 0.05, curPos() + 0.05); saveMeta(); };
@@ -993,13 +1130,14 @@ $('bClear').onclick = async () => {
 document.addEventListener('keydown', e => {
   if(e.target.matches('input[type=text], input:not([type]), input[type=number]')) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if($('modal').classList.contains('show')){ if(k === 'escape') closeModal(); return; }
   if(e.code === 'Space'){ e.preventDefault(); if(S.recording) stopRecording(); else $('bPlay').click(); }
   else if(k === 'r' && !mod){ if(!S.recording) record(null); }
   else if(k === 'home'){ $('bHome').click(); }
   else if((k === 'c' && !mod) || (k === 'b' && mod)){ e.preventDefault(); cut(); }
   else if(k === 'delete' || k === 'backspace'){ e.preventDefault(); deleteSel(); }
   else if(k === 'z' && mod){ e.preventDefault(); undo(); }
-  else if(k === 'escape'){ setSel(null); }
+  else if(k === 'escape'){ setSel(null); closeModal(); }
 });
 
 // arrastar arquivos para a janela
