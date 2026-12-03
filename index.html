@@ -179,7 +179,8 @@ input[type=range]{accent-color:var(--accent)}
     2. Grave as outras vozes. Enquanto você grava, as que já foram gravadas vão tocando.<br>
     3. Se alguma voz ficou atrasada, <b>arraste o bloco</b> para a esquerda ou para a direita. Com <b>Shift</b> o ajuste fica fino. As setas ◀ ▶ movem a voz inteira 10 ms por clique (com Shift, 1 ms).<br>
     4. Use <b>M</b> (mudo) e <b>S</b> (solo) para escutar só as vozes que quiser.<br>
-    5. Para tirar um pedaço: arraste a linha azul até o ponto, clique no áudio e use <b>✂ Cortar</b> (tecla <b>C</b>). Depois clique no pedaço que não quer e use <b>✕ Excluir trecho</b> (tecla <b>Delete</b>). Errou? Use <b>Ctrl+Z</b>.</p>
+    5. Para tirar um pedaço: arraste a linha azul até o ponto, clique no áudio e use <b>✂ Cortar</b> (tecla <b>C</b>). Depois clique no pedaço que não quer e use <b>✕ Excluir trecho</b> (tecla <b>Delete</b>). Errou? Use <b>Ctrl+Z</b>.<br>
+    6. Para mexer em <b>vários trechos de uma vez</b>: segure <b>Ctrl</b> e clique em cada um (no celular, é só ir tocando neles; tocar de novo tira da seleção). Aí dá pra arrastar, cortar e excluir todos juntos. <b>Ctrl+A</b> seleciona tudo.</p>
     <p><b>Volume de cada voz:</b> suba ou desça a <b>linha branca</b> que passa por dentro do áudio (duplo clique volta para 0 dB). Ao lado do nome de cada voz tem um medidor: o ideal costuma ficar entre <b>−12 e −6</b> (faixa verde). O <b>volume geral</b> fica no painel da direita.</p>
     <p><b>Mudar a ordem das vozes:</b> segure o <b>⠿</b> ao lado do nome e arraste para cima ou para baixo.</p>
     <p><b>Antes da primeira gravação</b>, clique em <b>🎯 Medir latência</b>: o programa descobre sozinho o atraso do seu fone/microfone e já grava tudo no lugar certo.</p>
@@ -217,7 +218,7 @@ class Rec extends AudioWorkletProcessor{
 registerProcessor('rec',Rec);`;
 
 const $ = id => document.getElementById(id);
-const S = {tracks:[], pos:0, playing:false, recording:null, pps:60, bpm:90, metro:false, countIn:true, latency:0, sel:null};
+const S = {tracks:[], pos:0, playing:false, recording:null, pps:60, bpm:90, metro:false, countIn:true, latency:0, sel:[]};
 let ctx, master, mic = null, recNode = null, nextId = 1;
 let sources = [], startCtx = 0, startPos = 0, metroTimer = null, nextBeat = 0, beatIdx = 0;
 let lanesW = 0, rulerKey = '';
@@ -293,8 +294,11 @@ function buildDom(t){
   q('.vlab').ondblclick = () => setDb(t, 0);
   q('.pk').onclick = () => { t.meter.max = -100; };
   const nudge = (e, dir) => { if(!t.clips.length || S.recording) return; pushUndo();
-    const step = e.shiftKey ? 0.001 : 0.010;
-    for(const cl of t.clips){ cl.offset = +(cl.offset + dir*step).toFixed(4); placeClip(cl); }
+    let step = dir * (e.shiftKey ? 0.001 : 0.010);
+    const start = trackStart(t);
+    if(start + step < 0) step = -Math.max(0, start);      // não passa antes do 00:00
+    if(step === 0) return;
+    for(const cl of t.clips){ cl.offset = +(cl.offset + step).toFixed(4); placeClip(cl); }
     updateTrackUI(t); layout(); replayIfPlaying(); saveMeta(); };
   q('.nl').onclick = e => nudge(e, -1);
   q('.nr').onclick = e => nudge(e, +1);
@@ -400,7 +404,7 @@ function renderClips(t){
 }
 
 function makeClipEl(t, c){
-  const ce = el('div', 'clip' + (S.sel && S.sel.c === c ? ' sel' : ''));
+  const ce = el('div', 'clip' + (isSel(c) ? ' sel' : ''));
   ce.style.background = t.color + '26'; ce.style.borderColor = t.color + 'aa';
   const cn = el('span','cn'); cn.textContent = t.name; cn.style.color = t.color;
   const cv = el('canvas');
@@ -421,41 +425,55 @@ function makeClipEl(t, c){
   vl.addEventListener('dblclick', e => { e.stopPropagation(); setDb(t, 0); });
   // no celular: um toque seleciona; só depois de selecionado o trecho pode ser arrastado (assim dá pra rolar a tela)
   ce.addEventListener('pointerdown', e => {
-    if(e.pointerType !== 'touch' || S.recording || (S.sel && S.sel.c === c)) return;
+    if(e.pointerType !== 'touch' || S.recording || isSel(c)) return;
     let cancelled = false;
     const cancel = () => { cancelled = true; };
-    const up = () => { ce.removeEventListener('pointercancel', cancel); ce.removeEventListener('pointerup', up); if(!cancelled) setSel(t, c); };
+    const up = () => { ce.removeEventListener('pointercancel', cancel); ce.removeEventListener('pointerup', up); if(!cancelled) addSel(t, c); };   // no celular cada toque soma à seleção
     ce.addEventListener('pointercancel', cancel); ce.addEventListener('pointerup', up);
   });
   // clicar seleciona; arrastar move este trecho no tempo
   ce.addEventListener('pointerdown', e => {
     if(e.button !== 0 || S.recording) return;
-    if(e.pointerType === 'touch' && !(S.sel && S.sel.c === c)) return;
+    const touch = e.pointerType === 'touch';
+    if(touch && !isSel(c)) return;
     e.stopPropagation(); e.preventDefault();
-    setSel(t, c);
+    const additive = e.ctrlKey || e.metaKey || touch;
+    // clique sem arrastar: com Ctrl (ou toque no celular) liga/desliga este trecho; sem, fica só este selecionado
+    let onClick = null;
+    if(!isSel(c)){ if(additive) addSel(t, c); else setSel(t, c); }
+    else onClick = additive ? () => removeSel(c) : () => setSel(t, c);
     ce.setPointerCapture(e.pointerId);
-    const x0 = e.clientX; let last = x0, off = c.offset, moving = false;
+    // arrastar: move todos os trechos selecionados juntos, sem deixar nenhum passar antes do 00:00
+    const group = S.sel.slice(), orig = group.map(g => g.c.offset);
+    const limit = -Math.max(0, Math.min(...orig));
+    const x0 = e.clientX; let last = x0, d = 0, moving = false;
     const mv = ev => {
-      if(!moving){ if(Math.abs(ev.clientX - x0) < 4) return; moving = true; pushUndo(); ce.classList.add('drag'); }
+      if(!moving){ if(Math.abs(ev.clientX - x0) < 4) return; moving = true; pushUndo(); group.forEach(g => g.c.el && g.c.el.classList.add('drag')); }
       const dx = ev.clientX - last; last = ev.clientX;
-      off += (dx / S.pps) * (ev.shiftKey ? 0.1 : 1);
-      c.offset = Math.max(-c.buffer.duration + 0.05, off);
-      placeClip(c); updateTrackUI(t);
+      d += (dx / S.pps) * (ev.shiftKey ? 0.1 : 1);
+      const dd = Math.max(limit, d);
+      group.forEach((g, i) => { g.c.offset = orig[i] + dd; placeClip(g.c); });
+      new Set(group.map(g => g.t)).forEach(updateTrackUI);
     };
     const up = () => {
       ce.removeEventListener('pointermove', mv); ce.removeEventListener('pointerup', up); ce.removeEventListener('pointercancel', up);
-      ce.classList.remove('drag');
-      if(moving){ c.offset = +c.offset.toFixed(4); layout(); replayIfPlaying(); saveMeta(); }
+      group.forEach(g => g.c.el && g.c.el.classList.remove('drag'));
+      if(moving){ group.forEach(g => { g.c.offset = +g.c.offset.toFixed(4); }); layout(); replayIfPlaying(); saveMeta(); }
+      else if(onClick) onClick();
     };
     ce.addEventListener('pointermove', mv); ce.addEventListener('pointerup', up); ce.addEventListener('pointercancel', up);
   });
 }
 
+function isSel(c){ return S.sel.some(s => s.c === c); }
 function setSel(t, c){
-  if(S.sel && S.sel.c.el) S.sel.c.el.classList.remove('sel');
-  S.sel = (t && c) ? {t, c} : null;
-  if(S.sel && c.el) c.el.classList.add('sel');
+  S.sel.forEach(s => s.c.el && s.c.el.classList.remove('sel'));
+  S.sel = (t && c) ? [{t, c}] : [];
+  if(c && c.el) c.el.classList.add('sel');
 }
+function addSel(t, c){ if(!isSel(c)){ S.sel.push({t, c}); if(c.el) c.el.classList.add('sel'); } }
+function removeSel(c){ S.sel = S.sel.filter(s => s.c !== c); if(c.el) c.el.classList.remove('sel'); }
+function selectAll(){ setSel(null); S.tracks.forEach(t => t.clips.forEach(c => addSel(t, c))); }
 
 function updateTrackUI(t){
   t.dom.m.classList.toggle('on', t.mute); t.dom.m.classList.toggle('mute', t.mute);
@@ -469,7 +487,7 @@ function updateTrackUI(t){
 }
 
 function removeTrack(t){
-  if(S.sel && S.sel.t === t) setSel(null);
+  S.sel = S.sel.filter(s => s.t !== t);
   S.tracks = S.tracks.filter(x => x !== t);
   t.dom.row.remove(); t.gain.disconnect();
   saveMeta(); applyGains(); layout(); updateEmpty(); replayIfPlaying();
@@ -512,31 +530,32 @@ function splitClip(t, c, pos){
 function cut(){
   if(S.recording) return;
   const pos = S.playing ? curPos() : S.pos;
+  const wasSel = S.sel.length > 0;
   let targets;
-  if(S.sel) targets = [[S.sel.t, S.sel.c]];
+  if(wasSel) targets = S.sel.map(s => [s.t, s.c]);
   else { targets = []; for(const t of S.tracks) for(const c of t.clips) if(pos > c.offset && pos < clipEnd(c)) targets.push([t, c]); }
   if(!targets.length){ hint('A linha azul não está em cima de nenhum áudio.'); return; }
   pushUndo();
-  let last = null;
-  for(const [t, c] of targets){ const r = splitClip(t, c, pos); if(r){ last = {t, c:r}; renderClips(t); } }
-  if(!last){ undoStack.pop(); hint(S.sel ? 'Coloque a linha azul em cima do trecho selecionado.' : 'A linha azul não está em cima de nenhum áudio.'); return; }
-  const wasSel = !!S.sel;
-  S.sel = null;
-  if(wasSel) setSel(last.t, last.c);
-  hint(wasSel ? '✂ Trecho cortado' : '✂ Cortei todas as vozes na linha azul');
+  const keep = [];                 // selecionados que não foram cortados continuam selecionados
+  const right = [];                // pedaços da direita dos que foram cortados
+  const touched = new Set();
+  for(const [t, c] of targets){ const r = splitClip(t, c, pos); if(r){ right.push({t, c:r}); touched.add(t); } else keep.push({t, c}); }
+  if(!right.length){ undoStack.pop(); hint(wasSel ? 'Coloque a linha azul em cima dos trechos selecionados.' : 'A linha azul não está em cima de nenhum áudio.'); return; }
+  S.sel = wasSel ? keep.concat(right) : [];
+  touched.forEach(renderClips);
+  hint(wasSel ? '✂ ' + right.length + (right.length > 1 ? ' trechos cortados' : ' trecho cortado') : '✂ Cortei todas as vozes na linha azul');
   saveMeta(); replayIfPlaying();
 }
 
 function deleteSel(){
   if(S.recording) return;
-  if(!S.sel){ hint('Clique num trecho de áudio para selecionar antes de excluir.'); return; }
+  if(!S.sel.length){ hint('Clique num trecho de áudio para selecionar antes de excluir.'); return; }
   pushUndo();
-  const {t, c} = S.sel;
-  t.clips = t.clips.filter(x => x !== c);
-  if(c.el) c.el.remove();
-  setSel(null);
-  updateTrackUI(t); layout(); replayIfPlaying(); saveMeta();
-  hint('Trecho excluído (Ctrl+Z desfaz)');
+  const n = S.sel.length, tracks = new Set();
+  for(const {t, c} of S.sel){ t.clips = t.clips.filter(x => x !== c); if(c.el) c.el.remove(); tracks.add(t); }
+  S.sel = [];
+  tracks.forEach(updateTrackUI); layout(); replayIfPlaying(); saveMeta();
+  hint((n > 1 ? n + ' trechos excluídos' : 'Trecho excluído') + ' (Ctrl+Z desfaz)');
 }
 
 /* ---------- desenho ---------- */
@@ -1137,6 +1156,7 @@ document.addEventListener('keydown', e => {
   else if((k === 'c' && !mod) || (k === 'b' && mod)){ e.preventDefault(); cut(); }
   else if(k === 'delete' || k === 'backspace'){ e.preventDefault(); deleteSel(); }
   else if(k === 'z' && mod){ e.preventDefault(); undo(); }
+  else if(k === 'a' && mod){ e.preventDefault(); selectAll(); }
   else if(k === 'escape'){ setSel(null); closeModal(); }
 });
 
