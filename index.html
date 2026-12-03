@@ -2,10 +2,10 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Coral Caseiro — gravador de vozes multipista</title>
 <style>
-:root{--bg:#141518;--panel:#1d1f24;--panel2:#262930;--line:#30343b;--text:#e6e8eb;--muted:#9aa0a8;--accent:#20d5c4;--rec:#ff4d5e;--ctl:280px;--h:86px}
+:root{--bg:#141518;--panel:#1d1f24;--panel2:#262930;--line:#30343b;--text:#e6e8eb;--muted:#9aa0a8;--accent:#20d5c4;--rec:#ff4d5e;--ctl:280px;--h:100px}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 body{display:flex;flex-direction:column}
@@ -30,8 +30,6 @@ input[type=range]{accent-color:var(--accent)}
 #scroller{flex:1;overflow:auto;position:relative;min-width:0}
 #mixer{display:flex;min-height:0;border-left:1px solid var(--line);background:var(--panel);overflow-x:auto;overflow-y:hidden;max-width:55%;flex:0 0 auto}
 #mixer.hidden{display:none}
-#strips{display:flex;height:100%}
-#mixer>.strip,.strip{height:100%}
 .strip{width:64px;flex:0 0 64px;display:flex;flex-direction:column;align-items:center;padding:8px 4px 10px;border-right:1px solid var(--line);gap:5px}
 .strip.master{background:#23262c;width:72px;flex-basis:72px;border-right:0}
 .strip .snm{font-size:11px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -39,9 +37,16 @@ input[type=range]{accent-color:var(--accent)}
 .strip canvas.meter{width:34px;height:100%;display:block}
 .strip input.fader{writing-mode:vertical-lr;direction:rtl;width:16px;height:100%;margin:0;cursor:ns-resize}
 .strip .fdb{font:11px ui-monospace,Consolas,monospace;color:var(--muted);cursor:pointer}
-.strip .pk{font:11px ui-monospace,Consolas,monospace;padding:1px 5px;border-radius:4px;background:#111;color:var(--muted);cursor:pointer;min-width:42px;text-align:center}
-.strip .pk.good{color:#3ddc84}.strip .pk.hot{color:#f6c445}.strip .pk.over{color:#fff;background:var(--rec)}
-.ctl .vdb{font:11px ui-monospace,Consolas,monospace;color:var(--muted);min-width:52px;text-align:right;cursor:pointer}
+.strip{height:100%}
+.pk{font:11px ui-monospace,Consolas,monospace;padding:1px 5px;border-radius:4px;background:#111;color:var(--muted);cursor:pointer;min-width:42px;text-align:center;flex:0 0 auto}
+.pk.good{color:#3ddc84}.pk.hot{color:#f6c445}.pk.over{color:#fff;background:var(--rec)}
+.ctl .hm{flex:1;min-width:30px;height:10px;display:block}
+.ctl .vlab{font:11px ui-monospace,Consolas,monospace;color:var(--muted);white-space:nowrap;cursor:pointer}
+.vline{position:absolute;left:0;right:0;height:14px;margin-top:-7px;cursor:ns-resize;z-index:2;touch-action:none}
+.vline::after{content:"";position:absolute;left:0;right:0;top:6px;height:2px;background:rgba(255,255,255,.75)}
+.vline:hover::after,.vline.on::after{background:#fff;height:3px;top:5.5px}
+.vline .vt{position:absolute;right:6px;bottom:9px;font:10px ui-monospace,Consolas,monospace;color:#fff;background:rgba(0,0,0,.55);padding:0 4px;border-radius:3px;pointer-events:none;opacity:.75;white-space:nowrap}
+.vline.on .vt{opacity:1;font-size:12px}
 #content{position:relative;min-height:100%}
 .row{display:flex;height:var(--h);border-bottom:1px solid var(--line)}
 .ctl{position:sticky;left:0;z-index:5;width:var(--ctl);flex:0 0 var(--ctl);background:var(--panel);border-right:1px solid var(--line);padding:6px 8px;display:flex;flex-direction:column;gap:5px;justify-content:center}
@@ -50,9 +55,9 @@ input[type=range]{accent-color:var(--accent)}
 .ctl .nm{flex:1;min-width:0;background:transparent;border:1px solid transparent;color:var(--text);font:inherit;font-weight:600;padding:2px 4px;border-radius:4px}
 .ctl .nm:hover,.ctl .nm:focus{border-color:var(--line);background:var(--panel2);outline:none}
 .ctl .dot{width:10px;height:10px;border-radius:50%;flex:0 0 10px}
-.ctl .v{flex:1;min-width:0}
 .ctl .off{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);min-width:92px;text-align:center}
-.lane{position:relative;overflow:hidden;flex:0 0 auto;cursor:text;touch-action:none}
+.lane{position:relative;overflow:hidden;flex:0 0 auto;cursor:text;touch-action:pan-x pan-y}
+.ruler .lane{touch-action:none}
 .lane.recording{background:rgba(255,77,94,.06)}
 .ruler{height:28px;position:sticky;top:0;z-index:8;background:var(--panel)}
 .ruler .ctl{z-index:9;font-size:12px;color:var(--muted);flex-direction:row;align-items:center;justify-content:space-between;padding:0 8px}
@@ -63,7 +68,8 @@ input[type=range]{accent-color:var(--accent)}
 #playhead{position:absolute;top:0;bottom:0;width:13px;margin-left:-6px;z-index:4;cursor:ew-resize;touch-action:none}
 #playhead::after{content:"";position:absolute;left:5.5px;top:0;bottom:0;width:2px;background:var(--accent);box-shadow:0 0 6px rgba(32,213,196,.6)}
 #playhead:hover::after{width:3px;left:5px}
-.clip{position:absolute;top:6px;height:calc(var(--h) - 13px);border-radius:6px;border:1px solid;cursor:grab;overflow:hidden;touch-action:none}
+.clip{position:absolute;top:6px;height:calc(var(--h) - 13px);border-radius:6px;border:1px solid;cursor:grab;overflow:hidden;touch-action:pan-x pan-y}
+.clip.sel{touch-action:pan-y}
 .clip.drag{cursor:grabbing;filter:brightness(1.25)}
 .clip.sel{box-shadow:inset 0 0 0 2px #fff}
 .clip canvas{position:absolute;left:0;top:16px;height:calc(100% - 16px)}
@@ -75,17 +81,52 @@ input[type=range]{accent-color:var(--accent)}
 #hint.show{opacity:1}
 #drop{position:fixed;inset:0;background:rgba(32,213,196,.12);border:3px dashed var(--accent);display:none;align-items:center;justify-content:center;font-size:20px;z-index:50;pointer-events:none}
 #drop.show{display:flex}
+#hmain,#htools{display:contents}
+/* ---------- celular ---------- */
+@media (max-width: 760px){
+  :root{--ctl:128px;--h:104px}
+  header{flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:6px;padding:6px 8px;min-width:0}
+  #hmain,#htools{min-width:0}
+  #hmain{display:flex;align-items:center;gap:6px}
+  #htools{display:flex;gap:12px;overflow-x:auto;white-space:nowrap;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+  .grp{flex-wrap:nowrap}
+  h1{font-size:14px;margin:0}
+  h1 .tx{display:none}
+  button{padding:7px 9px;font-size:13px;touch-action:manipulation}
+  #bRec .tx,#bPlay .tx{display:none}
+  #time{font-size:15px;min-width:0;margin-left:auto}
+  .ctl{padding:4px 5px;gap:4px}
+  .ctl .ln{gap:3px}
+  .ctl button{padding:3px 6px}
+  .ctl .off{min-width:0;font-size:9px;flex:1;white-space:nowrap;overflow:hidden}
+  #bPlay,#bRec{min-width:44px}
+  .ctl .dl .tx{display:none}
+  .ctl .vlab{display:none}
+  .pk{min-width:34px;font-size:10px;padding:1px 3px}
+  #playhead{width:25px;margin-left:-12px}
+  #playhead::after{left:11.5px}
+  .vline{height:24px;margin-top:-12px}
+  .vline::after{top:11px}
+  .vline:hover::after,.vline.on::after{top:10.5px}
+  .vline .vt{bottom:14px}
+  #empty{left:0;top:40px;padding:0 14px;font-size:13px}
+  #mixer{position:absolute;right:0;top:0;bottom:0;z-index:20;box-shadow:-6px 0 16px rgba(0,0,0,.5)}
+  #main{position:relative}
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>🎶 Coral Caseiro</h1>
+ <div id="hmain">
+  <h1>🎶<span class="tx"> Coral Caseiro</span></h1>
   <div class="grp">
     <button id="bHome" title="Voltar ao início (Home)">⏮</button>
-    <button id="bPlay" title="Tocar / pausar (Espaço)">▶ Tocar</button>
-    <button id="bRec" class="recbtn" title="Gravar uma voz nova (R)">● Gravar nova voz</button>
-    <span id="time">00:00.000</span>
+    <button id="bPlay" title="Tocar / pausar (Espaço)">▶<span class="tx"> Tocar</span></button>
+    <button id="bRec" class="recbtn" title="Gravar uma voz nova (R)">●<span class="tx"> Gravar nova voz</span></button>
   </div>
+  <span id="time">00:00.000</span>
+ </div>
+ <div id="htools">
   <div class="grp">
     <button id="bCut" title="Cortar na linha azul (C ou Ctrl+B). Com um trecho selecionado, corta só ele; sem seleção, corta todas as vozes.">✂ Cortar</button>
     <button id="bDel" title="Excluir o trecho selecionado (Delete)">✕ Excluir trecho</button>
@@ -101,9 +142,10 @@ input[type=range]{accent-color:var(--accent)}
     <label>Zoom <input type="range" id="rZoom" min="10" max="600" value="60"></label>
     <button id="bImport" title="Importar arquivos de áudio (mp3, wav, aac, m4a…)">＋ Importar áudio</button>
     <button id="bExport" title="Junta todas as vozes audíveis num único arquivo WAV">⤓ Exportar tudo (1 áudio)</button>
-    <button id="bMixer" class="on" title="Mostrar/esconder o painel de volumes e níveis">🎚 Níveis</button>
+    <button id="bMixer" class="on" title="Mostrar/esconder o volume geral">🎚 Volume geral</button>
     <button id="bClear" title="Apagar tudo e começar de novo">📄 Novo projeto</button>
   </div>
+ </div>
   <input type="file" id="fImport" accept="audio/*,.aac,.m4a,.mp3,.wav,.ogg,.flac" multiple hidden>
 </header>
 
@@ -124,12 +166,11 @@ input[type=range]{accent-color:var(--accent)}
     3. Se alguma voz ficou atrasada, <b>arraste o bloco</b> para a esquerda ou para a direita. Com <b>Shift</b> o ajuste fica fino. As setas ◀ ▶ movem a voz inteira 10 ms por clique (com Shift, 1 ms).<br>
     4. Use <b>M</b> (mudo) e <b>S</b> (solo) para escutar só as vozes que quiser.<br>
     5. Para tirar um pedaço: arraste a linha azul até o ponto, clique no áudio e use <b>✂ Cortar</b> (tecla <b>C</b>). Depois clique no pedaço que não quer e use <b>✕ Excluir trecho</b> (tecla <b>Delete</b>). Errou? Use <b>Ctrl+Z</b>.</p>
-    <p>No painel <b>🎚 Níveis</b>, à direita, você vê a altura de cada voz em dB (o ideal costuma ficar entre <b>−12 e −6</b>, a faixa verde) e ajusta o volume de cada uma.</p>
+    <p><b>Volume de cada voz:</b> suba ou desça a <b>linha branca</b> que passa por dentro do áudio (duplo clique volta para 0 dB). Ao lado do nome de cada voz tem um medidor: o ideal costuma ficar entre <b>−12 e −6</b> (faixa verde). O <b>volume geral</b> fica no painel da direita.</p>
     <p>Tudo fica salvo neste navegador, então dá pra fechar e voltar depois.</p>
   </div>
 </div>
 <div id="mixer">
-  <div id="strips"></div>
   <div class="strip master" id="masterStrip">
     <div class="snm" style="color:var(--accent)">GERAL</div>
     <div class="fdb" title="Duplo clique volta para 0 dB"></div>
@@ -143,7 +184,9 @@ input[type=range]{accent-color:var(--accent)}
 
 <script>
 "use strict";
-const CTL = 280;
+let CTL = 280;
+function readCtl(){ CTL = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ctl')) || 280; }
+readCtl();
 const COLORS = ['#20d5c4','#f6ad55','#fc8181','#90cdf4','#b794f4','#68d391','#f687b3','#faf089'];
 const WORKLET = `
 class Rec extends AudioWorkletProcessor{
@@ -188,7 +231,7 @@ function audible(t){return anySolo()? t.solo : !t.mute;}
 function applyGains(){for(const t of S.tracks){t.gain.gain.setTargetAtTime(audible(t)?t.vol:0, ctx.currentTime, 0.01); t.dom.row.classList.toggle('muted', !audible(t));}}
 
 function newClip(d){
-  const c = {id: d.id || nextId++, buffer: d.buffer, offset: d.offset || 0, norm: d.norm || calcNorm(d.buffer)};
+  const c = {id: d.id || nextId++, buffer: d.buffer, offset: d.offset || 0, norm: d.norm || 1};
   nextId = Math.max(nextId, c.id + 1);
   return c;
 }
@@ -203,7 +246,8 @@ function addTrack(opts={}){
   t.gain = ctx.createGain(); t.gain.connect(master);
   t.an = ctx.createAnalyser(); t.an.fftSize = 2048; t.gain.connect(t.an);
   buildDom(t);
-  t.dom.vdb.textContent = fmtDb(t.db); t.strip.fdb.textContent = fmtDb(t.db);
+  t.meter = newMeter();
+  t.dom.vlab.textContent = fmtDb(t.db);
   S.tracks.push(t);
   $('tracks').appendChild(t.dom.row);
   for(const cd of (opts.clips || [])) t.clips.push(newClip(cd));
@@ -215,21 +259,21 @@ function addTrack(opts={}){
 function buildDom(t){
   const row=el('div','row'), c=el('div','ctl'), lane=el('div','lane');
   c.innerHTML = `
-    <div class="ln"><span class="dot"></span><input class="nm" spellcheck="false"><button class="del" title="Apagar esta voz inteira">🗑</button></div>
-    <div class="ln"><button class="r recbtn" title="Regravar esta voz">●</button><button class="m" title="Mudo">M</button><button class="s" title="Solo (ouvir só esta)">S</button><input class="v" type="range" min="-60" max="12" step="0.5" title="Volume da voz (dB)"><span class="vdb" title="Duplo clique volta para 0 dB"></span></div>
-    <div class="ln"><button class="nl" title="Mover a voz inteira 10 ms para a esquerda (Shift: 1 ms)">◀</button><span class="off"></span><button class="nr" title="Mover a voz inteira 10 ms para a direita (Shift: 1 ms)">▶</button><button class="dl" title="Baixar esta voz em WAV (já com a posição ajustada)">⤓ WAV</button></div>`;
+    <div class="ln"><span class="dot"></span><input class="nm" spellcheck="false"><span class="vlab" title="Volume desta voz (duplo clique volta para 0 dB)"></span><button class="del" title="Apagar esta voz inteira">🗑</button></div>
+    <div class="ln"><button class="r recbtn" title="Regravar esta voz">●</button><button class="m" title="Mudo">M</button><button class="s" title="Solo (ouvir só esta)">S</button></div>
+    <div class="ln"><canvas class="hm" title="Nível da voz (o ideal é a faixa verde, entre −12 e −6 dB)"></canvas><span class="pk" title="Pico (clique para zerar)">—</span></div>
+    <div class="ln"><button class="nl" title="Mover a voz inteira 10 ms para a esquerda (Shift: 1 ms)">◀</button><span class="off"></span><button class="nr" title="Mover a voz inteira 10 ms para a direita (Shift: 1 ms)">▶</button><button class="dl" title="Baixar esta voz em WAV (já com a posição ajustada)">⤓<span class="tx"> WAV</span></button></div>`;
   const q = s => c.querySelector(s);
   q('.dot').style.background = t.color;
   const nm = q('.nm'); nm.value = t.name;
-  nm.oninput = () => { t.name = nm.value; t.clips.forEach(cl => { if(cl.cn) cl.cn.textContent = t.name; }); t.strip.nm.textContent = t.name; t.strip.nm.title = t.name; saveMeta(); };
+  nm.oninput = () => { t.name = nm.value; t.clips.forEach(cl => { if(cl.cn) cl.cn.textContent = t.name; }); saveMeta(); };
   nm.onkeydown = e => { if(e.key==='Enter') nm.blur(); };
   q('.del').onclick = () => { if(S.recording) return; if(confirm('Apagar a voz "'+t.name+'" inteira?')) removeTrack(t); };
   q('.r').onclick = () => { if(S.recording) stopRecording(); else record(t); };
   q('.m').onclick = () => { t.mute = !t.mute; applyGains(); updateTrackUI(t); saveMeta(); };
   q('.s').onclick = () => { t.solo = !t.solo; applyGains(); S.tracks.forEach(updateTrackUI); saveMeta(); };
-  const v = q('.v'); v.value = t.db;
-  v.oninput = () => setDb(t, +v.value);
-  q('.vdb').ondblclick = () => setDb(t, 0);
+  q('.vlab').ondblclick = () => setDb(t, 0);
+  q('.pk').onclick = () => { t.meter.max = -100; };
   const nudge = (e, dir) => { if(!t.clips.length || S.recording) return; pushUndo();
     const step = e.shiftKey ? 0.001 : 0.010;
     for(const cl of t.clips){ cl.offset = +(cl.offset + dir*step).toFixed(4); placeClip(cl); }
@@ -237,10 +281,9 @@ function buildDom(t){
   q('.nl').onclick = e => nudge(e, -1);
   q('.nr').onclick = e => nudge(e, +1);
   q('.dl').onclick = () => exportTrack(t);
-  lane.addEventListener('pointerdown', e => { if(e.target === lane){ setSel(null); scrub(e, lane); } });
+  lane.addEventListener('pointerdown', e => { if(e.target === lane){ setSel(null); if(e.pointerType !== 'touch') scrub(e, lane); } });
   row.append(c, lane);
-  t.dom = {row, ctl:c, lane, off:q('.off'), m:q('.m'), s:q('.s'), r:q('.r'), v, vdb:q('.vdb')};
-  buildStrip(t);
+  t.dom = {row, ctl:c, lane, off:q('.off'), m:q('.m'), s:q('.s'), r:q('.r'), vlab:q('.vlab'), hm:q('.hm'), pk:q('.pk')};
 }
 
 /* ---------- volume em dB e medidores ---------- */
@@ -251,28 +294,12 @@ function fmtDb(db){ return db <= DB_MIN ? '−∞ dB' : (db > 0 ? '+' : db < 0 ?
 
 function setDb(t, db){
   t.db = Math.max(DB_MIN, Math.min(12, db)); t.vol = dbToLin(t.db);
-  t.dom.v.value = t.db; t.dom.vdb.textContent = fmtDb(t.db);
-  t.strip.fader.value = t.db; t.strip.fdb.textContent = fmtDb(t.db);
+  t.dom.vlab.textContent = fmtDb(t.db);
+  t.clips.forEach(c => { if(c.el){ drawClip(t, c); placeVline(t, c); } });
   applyGains(); saveMeta();
 }
 
 function newMeter(){ return {lvl:-100, hold:-100, holdT:0, max:-100}; }
-
-function buildStrip(t){
-  const s = el('div','strip');
-  s.innerHTML = `<div class="snm"></div><div class="fdb" title="Duplo clique volta para 0 dB"></div>
-    <div class="body"><canvas class="meter"></canvas><input class="fader" type="range" min="-60" max="12" step="0.5" title="Volume da voz (dB)"></div>
-    <div class="pk" title="Pico (clique para zerar)">—</div>`;
-  const nm = s.querySelector('.snm'); nm.textContent = t.name; nm.style.color = t.color; nm.title = t.name;
-  const fader = s.querySelector('.fader'), fdb = s.querySelector('.fdb'), pk = s.querySelector('.pk');
-  fader.value = t.db;
-  fader.oninput = () => setDb(t, +fader.value);
-  fdb.ondblclick = () => setDb(t, 0);
-  t.meter = newMeter();
-  pk.onclick = () => { t.meter.max = -100; };
-  $('strips').appendChild(s);
-  t.strip = {el:s, nm, fader, fdb, pk, cv:s.querySelector('canvas')};
-}
 
 const TOP_DB = 6, BOT_DB = -48;
 const buf2048 = new Float32Array(2048);
@@ -312,6 +339,23 @@ function drawMeter(cv, m){
   }
   if(m.hold > BOT_DB){ g.fillStyle = '#fff'; g.fillRect(bx, Math.round(y(m.hold)), bw, 2); }
 }
+function drawHMeter(cv, m){
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if(!W || !H) return;
+  if(cv.width !== Math.round(W*dpr) || cv.height !== Math.round(H*dpr)){ cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
+  const x = db => (Math.max(BOT_DB, Math.min(TOP_DB, db)) - BOT_DB) / (TOP_DB - BOT_DB) * W;
+  g.fillStyle = '#0e0f12'; g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(61,220,132,.22)'; g.fillRect(x(-12), 0, x(-6) - x(-12), H);
+  if(m.lvl > BOT_DB){
+    const gr = g.createLinearGradient(0, 0, W, 0), at = d => x(d) / W;
+    gr.addColorStop(0, '#1f8f57'); gr.addColorStop(at(-6.01), '#3ddc84'); gr.addColorStop(at(-6), '#f6c445');
+    gr.addColorStop(at(-3), '#f6c445'); gr.addColorStop(at(-1), '#ff4d5e'); gr.addColorStop(1, '#ff4d5e');
+    g.fillStyle = gr; g.fillRect(0, 2, x(m.lvl), H - 4);
+  }
+  g.fillStyle = 'rgba(255,255,255,.35)'; for(const d of [-12,-6,0]) g.fillRect(Math.round(x(d)), 0, 1, H);
+  if(m.hold > BOT_DB){ g.fillStyle = '#fff'; g.fillRect(Math.round(x(m.hold)) - 1, 0, 2, H); }
+}
 function setPk(elPk, m){
   const v = m.max;
   elPk.textContent = v <= -60 ? '—' : (v > 0 ? '+' : '') + v.toFixed(1);
@@ -320,14 +364,14 @@ function setPk(elPk, m){
 let lastMeterT = performance.now(), masterMeter = newMeter(), micAn = null;
 function meters(now){
   const dt = Math.min(0.1, (now - lastMeterT)/1000); lastMeterT = now;
-  if(!$('mixer').classList.contains('hidden')){
+  {
     for(const t of S.tracks){
       const rec = S.recording && S.recording.track === t;
       updateMeter(t.meter, rec ? readPeak(micAn) : (S.playing ? readPeak(t.an) : -100), dt);
-      drawMeter(t.strip.cv, t.meter); setPk(t.strip.pk, t.meter);
+      drawHMeter(t.dom.hm, t.meter); setPk(t.dom.pk, t.meter);
     }
     updateMeter(masterMeter, S.playing ? readPeak(masterAn) : -100, dt);
-    drawMeter(masterStrip.cv, masterMeter); setPk(masterStrip.pk, masterMeter);
+    if(!$('mixer').classList.contains('hidden')){ drawMeter(masterStrip.cv, masterMeter); setPk(masterStrip.pk, masterMeter); }
   }
   requestAnimationFrame(meters);
 }
@@ -342,12 +386,33 @@ function makeClipEl(t, c){
   ce.style.background = t.color + '26'; ce.style.borderColor = t.color + 'aa';
   const cn = el('span','cn'); cn.textContent = t.name; cn.style.color = t.color;
   const cv = el('canvas');
-  ce.append(cn, cv); t.dom.lane.appendChild(ce);
-  c.el = ce; c.cv = cv; c.cn = cn;
-  drawClip(t, c);
+  const vl = el('div','vline'); vl.title = 'Arraste para cima ou para baixo para mudar o volume desta voz (duplo clique: 0 dB)';
+  const vt = el('span','vt'); vl.appendChild(vt);
+  ce.append(cn, cv, vl); t.dom.lane.appendChild(ce);
+  c.el = ce; c.cv = cv; c.cn = cn; c.vl = vl; c.vt = vt;
+  drawClip(t, c); placeVline(t, c);
+  // linha de volume (vale para a voz inteira)
+  vl.addEventListener('pointerdown', e => {
+    if(e.button !== 0 || S.recording) return;
+    e.stopPropagation(); e.preventDefault();
+    vl.setPointerCapture(e.pointerId); vl.classList.add('on');
+    const mv = ev => setDb(t, dbFromY(ce, ev.clientY));
+    const up = () => { vl.classList.remove('on'); vl.removeEventListener('pointermove', mv); vl.removeEventListener('pointerup', up); vl.removeEventListener('pointercancel', up); };
+    vl.addEventListener('pointermove', mv); vl.addEventListener('pointerup', up); vl.addEventListener('pointercancel', up);
+  });
+  vl.addEventListener('dblclick', e => { e.stopPropagation(); setDb(t, 0); });
+  // no celular: um toque seleciona; só depois de selecionado o trecho pode ser arrastado (assim dá pra rolar a tela)
+  ce.addEventListener('pointerdown', e => {
+    if(e.pointerType !== 'touch' || S.recording || (S.sel && S.sel.c === c)) return;
+    let cancelled = false;
+    const cancel = () => { cancelled = true; };
+    const up = () => { ce.removeEventListener('pointercancel', cancel); ce.removeEventListener('pointerup', up); if(!cancelled) setSel(t, c); };
+    ce.addEventListener('pointercancel', cancel); ce.addEventListener('pointerup', up);
+  });
   // clicar seleciona; arrastar move este trecho no tempo
   ce.addEventListener('pointerdown', e => {
     if(e.button !== 0 || S.recording) return;
+    if(e.pointerType === 'touch' && !(S.sel && S.sel.c === c)) return;
     e.stopPropagation(); e.preventDefault();
     setSel(t, c);
     ce.setPointerCapture(e.pointerId);
@@ -388,7 +453,7 @@ function updateTrackUI(t){
 function removeTrack(t){
   if(S.sel && S.sel.t === t) setSel(null);
   S.tracks = S.tracks.filter(x => x !== t);
-  t.dom.row.remove(); t.strip.el.remove(); t.gain.disconnect();
+  t.dom.row.remove(); t.gain.disconnect();
   saveMeta(); applyGains(); layout(); updateEmpty(); replayIfPlaying();
 }
 
@@ -463,20 +528,50 @@ function placeClip(c){
   c.el.style.width = Math.max(2, c.buffer.duration * S.pps) + 'px';
 }
 
+// faixa de volume mostrada pela linha: +12 dB no topo, −40 dB embaixo (abaixo disso = mudo)
+const VL_TOP = 12, VL_BOT = -40, WAVE_TOP = 16;
+function placeVline(t, c){
+  if(!c.vl) return;
+  const db = Math.max(VL_BOT, t.db), frac = (VL_TOP - db) / (VL_TOP - VL_BOT);
+  c.vl.style.top = 'calc(' + WAVE_TOP + 'px + (100% - ' + WAVE_TOP + 'px) * ' + frac.toFixed(4) + ')';
+  c.vt.textContent = fmtDb(t.db);
+}
+function dbFromY(ce, clientY){
+  const r = ce.getBoundingClientRect(), h = r.height - WAVE_TOP;
+  const frac = Math.max(0, Math.min(1, (clientY - r.top - WAVE_TOP) / h));
+  let db = VL_TOP - frac * (VL_TOP - VL_BOT);
+  if(db <= VL_BOT + 0.5) return DB_MIN;
+  db = Math.round(db * 2) / 2;
+  if(Math.abs(db) < 0.8) db = 0;          // "gruda" no 0 dB
+  return db;
+}
+
+function clipPeaks(c, cw){
+  if(c.pk && c.pk.cw === cw) return c.pk;
+  const d = c.buffer.getChannelData(0), d2 = c.buffer.numberOfChannels>1 ? c.buffer.getChannelData(1) : null;
+  const mins = new Float32Array(cw), maxs = new Float32Array(cw), spp = d.length / cw;
+  for(let x=0; x<cw; x++){
+    const a = Math.floor(x*spp), b = Math.max(a+1, Math.floor((x+1)*spp));
+    let mn = 1, mx = -1;
+    for(let i=a; i<b && i<d.length; i++){ const v = d2 ? (d[i]+d2[i])*0.5 : d[i]; if(v<mn) mn=v; if(v>mx) mx=v; }
+    if(mx < mn){ mn = 0; mx = 0; }
+    mins[x] = mn; maxs[x] = mx;
+  }
+  return (c.pk = {cw, mins, maxs});
+}
+
 function drawClip(t, c){
   placeClip(c);
   const cv = c.cv, w = Math.max(1, Math.round(c.buffer.duration * S.pps)), cw = Math.min(w, 32000);
   const H = 64;
-  cv.width = cw; cv.height = H; cv.style.width = w + 'px';
+  if(cv.width !== cw) cv.width = cw;
+  if(cv.height !== H) cv.height = H;
+  cv.style.width = w + 'px';
+  const pk = clipPeaks(c, cw);
   const g = cv.getContext('2d'); g.clearRect(0,0,cw,H); g.fillStyle = t.color;
-  const d = c.buffer.getChannelData(0), d2 = c.buffer.numberOfChannels>1 ? c.buffer.getChannelData(1) : null;
-  const spp = d.length / cw, mid = H/2, k = mid * c.norm;
+  const mid = H/2, k = mid * t.vol;        // a onda cresce/diminui junto com o volume
   for(let x=0; x<cw; x++){
-    const a = Math.floor(x*spp), b = Math.max(a+1, Math.floor((x+1)*spp));
-    let mn = 1, mx = -1;
-    for(let i=a; i<b && i<d.length; i++){ const s = d2 ? (d[i]+d2[i])*0.5 : d[i]; if(s<mn) mn=s; if(s>mx) mx=s; }
-    if(mx < mn) continue;
-    const y1 = mid - mx*k, y2 = mid - mn*k;
+    const y1 = Math.max(0, mid - pk.maxs[x]*k), y2 = Math.min(H, mid - pk.mins[x]*k);
     g.fillRect(x, Math.min(y1, mid-0.5), 1, Math.max(1, y2-y1));
   }
   g.fillStyle = t.color + '55'; g.fillRect(0, mid, cw, 1);
@@ -625,11 +720,11 @@ function loop(){
 }
 
 function updateTransportUI(){
-  $('bPlay').textContent = S.playing && !S.recording ? '⏸ Pausar' : '▶ Tocar';
+  $('bPlay').innerHTML = S.playing && !S.recording ? '⏸<span class="tx"> Pausar</span>' : '▶<span class="tx"> Tocar</span>';
   $('bPlay').disabled = !!S.recording;
   const rb = $('bRec');
   rb.classList.toggle('active', !!S.recording);
-  rb.textContent = S.recording ? '■ Parar gravação' : '● Gravar nova voz';
+  rb.innerHTML = S.recording ? '■<span class="tx"> Parar gravação</span>' : '●<span class="tx"> Gravar nova voz</span>';
   S.tracks.forEach(updateTrackUI);
 }
 
@@ -890,7 +985,7 @@ $('bClear').onclick = async () => {
   if(!confirm('Apagar todas as vozes e começar um projeto novo?')) return;
   if(S.playing) stopPlayback();
   setSel(null);
-  for(const t of [...S.tracks]){ t.dom.row.remove(); t.strip.el.remove(); t.gain.disconnect(); }
+  for(const t of [...S.tracks]){ t.dom.row.remove(); t.gain.disconnect(); }
   S.tracks = []; S.pos = 0; nextId = 1; undoStack = []; stored.clear();
   await dbClear(); saveMeta(); layout(); updateEmpty();
 };
@@ -916,6 +1011,8 @@ window.addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('drop').
   const fs = [...e.dataTransfer.files].filter(f => f.type.startsWith('audio') || /\.(aac|m4a|mp3|wav|ogg|flac|opus|webm)$/i.test(f.name));
   if(fs.length) importFiles(fs); });
 
+window.addEventListener('resize', () => { const old = CTL; readCtl(); if(old !== CTL) layout(); });
+if(matchMedia('(max-width: 760px)').matches) toggleMixer(false);
 layout(); updateEmpty(); updateTransportUI();
 load().then(() => { layout(); updateEmpty(); updateTransportUI(); });
 </script>
