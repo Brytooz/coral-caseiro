@@ -85,8 +85,10 @@ input[type=range]{accent-color:var(--accent)}
 #rband{position:fixed;display:none;z-index:50;pointer-events:none;border:1px dashed #4aa3ff;background:rgba(74,163,255,.15)}
 .ctl .grip{cursor:grab;color:var(--muted);font-size:15px;line-height:1;padding:2px 1px;touch-action:none;user-select:none}
 .ctl .grip:hover{color:var(--text)}
-.row.moving{opacity:.85;outline:2px solid var(--accent);outline-offset:-2px;position:relative;z-index:6}
-.row.moving .grip{cursor:grabbing}
+.row.shifting{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.row.lifting{position:relative;z-index:20;background:var(--bg);box-shadow:0 10px 28px rgba(0,0,0,.65);outline:2px solid var(--accent);outline-offset:-2px;transition:box-shadow .15s}
+.row.lifting .grip{cursor:grabbing;color:var(--accent)}
+.row.settling{position:relative;z-index:20;background:var(--bg);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s}
 #modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:100;padding:16px}
 #modal.show{display:flex}
 #modal .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;max-width:460px;width:100%;padding:18px 20px;line-height:1.5}
@@ -920,27 +922,49 @@ function bandSelect(e, lane){
 function dragRow(e, t){
   if(S.recording || e.button !== 0) return;
   e.preventDefault();
-  const row = t.dom.row, sc = $('scroller');
-  row.classList.add('moving');
-  const pid = e.pointerId;
+  const row = t.dom.row, sc = $('scroller'), pid = e.pointerId;
+  const from = S.tracks.indexOf(t), n = S.tracks.length, H = row.getBoundingClientRect().height;
+  const y0 = e.clientY, st0 = sc.scrollTop;
+  let to = from, dy = 0;
+  // a voz "levanta" e as outras ficam prontas para deslizar
+  row.classList.remove('settling'); row.style.transform = '';
+  row.classList.add('lifting');
+  S.tracks.forEach(o => { if(o !== t) o.dom.row.classList.add('shifting'); });
   const mv = ev => {
     if(ev.pointerId !== pid) return;
     ev.preventDefault();
-    const others = S.tracks.filter(x => x !== t);
-    let idx = 0;
-    for(const o of others){ const r = o.dom.row.getBoundingClientRect(); if(ev.clientY > r.top + r.height/2) idx++; }
-    if(S.tracks.indexOf(t) !== idx){
-      others.splice(idx, 0, t); S.tracks = others;
-      const before = others[idx+1] ? others[idx+1].dom.row : null;
-      $('tracks').insertBefore(row, before);
-    }
     const r = sc.getBoundingClientRect();
     if(ev.clientY > r.bottom - 30) sc.scrollTop += 12; else if(ev.clientY < r.top + 40) sc.scrollTop -= 12;
+    dy = ev.clientY - y0 + (sc.scrollTop - st0);
+    dy = Math.max(-from * H, Math.min((n - 1 - from) * H, dy));
+    row.style.transform = 'translateY(' + dy + 'px)';
+    to = Math.max(0, Math.min(n - 1, Math.round(from + dy / H)));
+    // as outras vozes abrem espaço onde ela vai entrar
+    S.tracks.forEach((o, i) => {
+      if(o === t) return;
+      let shift = 0;
+      if(to > from && i > from && i <= to) shift = -H;
+      else if(to < from && i >= to && i < from) shift = H;
+      o.dom.row.style.transform = shift ? 'translateY(' + shift + 'px)' : '';
+    });
   };
   const up = ev => {
     if(ev.pointerId !== pid) return;
     window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
-    row.classList.remove('moving'); saveMeta();
+    // troca de lugar de verdade (sem pulo visual) e deixa a voz "assentar" no lugar novo
+    S.tracks.forEach(o => { if(o !== t){ o.dom.row.classList.remove('shifting'); o.dom.row.style.transform = ''; } });
+    if(to !== from){
+      S.tracks.splice(from, 1); S.tracks.splice(to, 0, t);
+      $('tracks').insertBefore(row, S.tracks[to + 1] ? S.tracks[to + 1].dom.row : null);
+    }
+    const rest = from * H + dy - to * H;          // onde ela está agora em relação à vaga nova
+    row.classList.remove('lifting');
+    row.style.transform = 'translateY(' + rest + 'px)';
+    void row.offsetHeight;                          // aplica antes de animar
+    row.classList.add('settling');
+    row.style.transform = '';
+    setTimeout(() => row.classList.remove('settling'), 260);
+    if(to !== from) saveMeta();
   };
   window.addEventListener('pointermove', mv, {passive:false}); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
 }
